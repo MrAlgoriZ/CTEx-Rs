@@ -1,40 +1,13 @@
-from typing import List, Literal
+from typing import List
 
-from ccxt import async_support as ccxt
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-from ccxt_requests.requests import create_account, create_exchange
-from utils.cache import accounts
+from ccxt_requests.requests import create_exchange
 from utils.crypto import PRIVATE_KEY, PUBLIC_KEY, encode_key
 from utils.errors import error, success
 
 app = FastAPI()
-
-
-class AccountCreate(BaseModel):
-    exchange_name: str
-    encrypted_api_key: str
-    encrypted_secret_key: str
-
-
-class AccountCreateOrder(BaseModel):
-    account_uuid: str
-    amount_usdt: float
-    symbol: str
-    order_type: Literal["market", "limit"]
-    side: Literal["buy", "sell"]
-    price: float | None = None
-
-
-class AccountCancelOrder(BaseModel):
-    account_uuid: str
-    order_id: str
-    symbol: str
-
-
-class AccountRequests(BaseModel):
-    account_uuid: str
 
 
 class ExchangeRequests(BaseModel):
@@ -80,97 +53,6 @@ async def cmd():
 @app.get("/key")
 async def cmd_key():
     return success(data=PUBLIC_KEY)
-
-
-@app.post("/account/new")
-async def cmd_create_account(item: AccountCreate):
-    account, uuid = await create_account(
-        exchange_name=item.exchange_name,
-        encypted_api_key=item.encrypted_api_key,
-        encrypted_secret_key=item.encrypted_secret_key,
-    )
-
-    try:
-        balance = await account.fetch_balance()
-        if not balance.get("total"):
-            return error("Account balance is empty!")
-    except Exception as e:
-        return error(message=str(e))
-    return success(uuid.__str__())
-
-
-@app.post("/account/order/create")
-async def cmd_create_order(item: AccountCreateOrder):
-    if item.amount_usdt <= 0.0:
-        return error("Amount should be positive number!")
-
-    account: ccxt.Exchange = accounts.get(item.account_uuid)
-    if account is None:
-        return error("Account is not initialized!")
-    try:
-        match item.order_type:
-            case "market":
-                ticker = await account.fetch_ticker(symbol=item.symbol)
-                price = ticker["last"]
-                amount = item.amount_usdt / price
-
-                order = await account.create_order(
-                    symbol=item.symbol,
-                    type="market",
-                    side=item.side,
-                    amount=amount,
-                )
-            case "limit":
-                if item.price is None:
-                    return error("Price must be specified for limit orders")
-                amount = item.amount_usdt / item.price
-
-                order = await account.create_order(
-                    symbol=item.symbol,
-                    type="limit",
-                    side=item.side,
-                    amount=amount,
-                    price=item.price,
-                )
-    except Exception as e:
-        return error(message=str(e))
-    return success(data=order)
-
-
-@app.delete("/account/order/cancel")
-async def cmd_cancel_order(item: AccountCancelOrder):
-    account: ccxt.Exchange = accounts.get(item.account_uuid)
-    if account is None:
-        return error("Account is not initialized!")
-    try:
-        canceled = await account.cancel_order(id=item.order_id, symbol=item.symbol)
-    except Exception as e:
-        return error(message=str(e))
-    return success(data=canceled)
-
-
-@app.post("/account/orders/open")
-async def cmd_fetch_open_orders(item: AccountRequests):
-    account: ccxt.Exchange = accounts.get(item.account_uuid)
-    if account is None:
-        return error("Account is not initialized!")
-    try:
-        orders = await account.fetch_open_orders()
-    except Exception as e:
-        return error(message=str(e))
-    return success(data=orders)
-
-
-@app.post("/account/balance")
-async def cmd_fetch_balance(item: AccountRequests):
-    account: ccxt.Exchange = accounts.get(item.account_uuid)
-    if account is None:
-        return error("Account is not initialized!")
-    try:
-        balance = await account.fetch_balance()
-    except Exception as e:
-        return error(message=str(e))
-    return success(data=balance)
 
 
 @app.post("/exchange/create")

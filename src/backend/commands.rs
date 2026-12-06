@@ -137,10 +137,9 @@ pub async fn cycle_add(
         "training" => CycleType::Training,
         "loader" => CycleType::Loader,
         "loaderwm" => CycleType::Loaderwm,
-        "sandbox" => CycleType::Sandbox,
         _ => {
             return Ok(Json(ApiResponse::error(
-                "Cycle type must be 'training', 'loader', 'loaderwm' or 'sandbox'".to_string(),
+                "Cycle type must be 'training', 'loader' or 'loaderwm'".to_string(),
             )));
         }
     };

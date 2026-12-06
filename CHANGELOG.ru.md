@@ -451,3 +451,6 @@
 
 10-06-2026:
   - Result<\*, anyhow::Error> заменен на anyhow::Result<\*>
+
+6-12-2026:
+  - SandboxCycle и Account удалены

@@ -15,7 +15,6 @@ use crate::engine::actors::service::{ServiceActor, ServiceCommand};
 use crate::engine::cycles::background::cycle::BackgroundCycle;
 use crate::engine::cycles::loader::cycle::LoaderCycle;
 use crate::engine::cycles::loaderwm::cycle::LoaderWMCycle;
-use crate::engine::cycles::sandbox::cycle::SandboxCycle;
 use crate::engine::cycles::training::cycle::TrainingCycle;
 use crate::engine::utils::colors::Fore;
 use crate::engine::utils::config::config_types::{Config, CycleType, RuntimeType};
@@ -144,8 +143,7 @@ impl CycleSupervisor {
             return Err(anyhow!(format!("Worker {} already running!", symbol)));
         }
 
-        if matches!(cycle_type, CycleType::Training | CycleType::Sandbox) && self.model_tx.is_none()
-        {
+        if matches!(cycle_type, CycleType::Training) && self.model_tx.is_none() {
             return Err(anyhow!("Model is not initialized for cycle!"));
         }
 
@@ -329,22 +327,6 @@ impl CycleSupervisor {
                     RuntimeType::Backtest => cycle.run_backtest(model, chain_tx.as_ref()).await?,
                 }
             }
-            CycleType::Sandbox => {
-                let cycle = SandboxCycle::init(symbol.to_string(), client)
-                    .await
-                    .map_err(CycleError::from)?;
-                sleep(Duration::from_secs(10)).await;
-
-                let model = model_tx.as_ref().ok_or_else(|| {
-                    CycleError::AnyhowError(anyhow!("Model not initialized for Sandbox cycle!"))
-                })?;
-                match config.runtime.runtime_type {
-                    RuntimeType::Realtime => {
-                        cycle.run(counter_tx, model, chain_tx.as_ref()).await?
-                    }
-                    RuntimeType::Backtest => cycle.run_backtest(model, chain_tx.as_ref()).await?,
-                }
-            }
         }
         Ok(())
     }
@@ -417,11 +399,8 @@ impl CycleManager {
         let needs_model = symbols.iter().any(|symbol| {
             matches!(
                 cycle_types.get(symbol).unwrap_or(&CycleType::Loader),
-                CycleType::Training | CycleType::Sandbox
-            ) | (matches!(
-                cycle_types.get(symbol).unwrap_or(&CycleType::Loader),
-                CycleType::Loaderwm
-            ) && self.config.runtime.with_model)
+                CycleType::Training | CycleType::Loaderwm
+            ) && self.config.runtime.with_model
         });
 
         if needs_model {

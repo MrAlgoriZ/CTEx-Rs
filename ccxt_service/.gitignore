@@ -3,3 +3,4 @@ public_key.pem
 uv.lock
 
 __pycache__/
+.ruff_cache/
