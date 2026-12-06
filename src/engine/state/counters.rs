@@ -48,7 +48,7 @@ impl<T: Copy + Into<f64>> SymbolCounters<T> {
 
 #[derive(Clone)]
 pub struct Counters {
-    pub symbols: HashMap<String, SymbolCounters<u8>>,
+    pub symbols: HashMap<String, SymbolCounters<f64>>,
     pub capacity: usize,
 }
 
@@ -60,14 +60,14 @@ impl Counters {
         }
     }
 
-    pub fn get_mut(&mut self, symbol: &str) -> &mut SymbolCounters<u8> {
+    pub fn get_mut(&mut self, symbol: &str) -> &mut SymbolCounters<f64> {
         let key = symbol.to_string();
         self.symbols
             .entry(key)
             .or_insert_with(|| SymbolCounters::new(self.capacity))
     }
 
-    pub fn get_option(&self, symbol: &str) -> Option<&SymbolCounters<u8>> {
+    pub fn get_option(&self, symbol: &str) -> Option<&SymbolCounters<f64>> {
         let key = symbol.to_string();
         self.symbols.get(&key)
     }

@@ -175,12 +175,7 @@ pub trait Model: ModelDependencies {
             .map_err(|e| anyhow!("Model prediction failed during evaluation: {}", e))?;
         let y_float: Vec<f64> = y_val.to_vec();
 
-        let thr_accuracy = threshold_accuracy(
-            &y_float,
-            &proba,
-            self.get_config().behaviour.success_threshold,
-        );
-
+        let percent = percent_accuracy(&y_float, &proba);
         let mae = mean_absolute_error(&y_float, &proba);
         let mse = mean_squared_error(&y_float, &proba);
         let r2_score = r2(&y_float, &proba);
@@ -191,7 +186,7 @@ pub trait Model: ModelDependencies {
             ("mse".to_string(), mse),
             ("r2".to_string(), r2_score),
             ("rmse".to_string(), rmse),
-            ("thr".to_string(), thr_accuracy),
+            ("perc".to_string(), percent),
         ]);
 
         match self.get_config().model.metric {
@@ -219,12 +214,12 @@ pub trait Model: ModelDependencies {
                         r2_score
                     );
                     info!(
-                        "{}[{}] Acc on threshold {} for {}: {:.3}%",
+                        "{}[{}] Acc at success percent {} for {}: {:.3}%",
                         Fore::White.as_str(),
                         Utc::now().format("%H:%M:%S"),
-                        self.get_config().behaviour.success_threshold,
+                        self.get_config().behaviour.success_percent,
                         self.get_name(),
-                        thr_accuracy * 100.0
+                        percent * 100.0
                     );
                     info!(
                         "{}[{}] RMSE for {}: {:.3} pp",
@@ -234,20 +229,20 @@ pub trait Model: ModelDependencies {
                         rmse
                     );
                 }
-                thr_accuracy
+                percent
             }
-            MetricType::Threshold => {
+            MetricType::Percent => {
                 if self.get_config().prints.model.metrics {
                     info!(
-                        "{}[{}] Acc on threshold {} for {}: {:.3}%",
+                        "{}[{}] Acc at percent {} for {}: {:.3}%",
                         Fore::White.as_str(),
                         Utc::now().format("%H:%M:%S"),
-                        self.get_config().behaviour.success_threshold,
+                        self.get_config().behaviour.success_percent,
                         self.get_name(),
-                        thr_accuracy * 100.0
+                        percent * 100.0
                     );
                 }
-                thr_accuracy
+                percent
             }
             MetricType::MAE => {
                 if self.get_config().prints.model.metrics {

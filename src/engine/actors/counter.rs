@@ -5,7 +5,7 @@ use log::{info, warn};
 pub enum CounterCommand {
     Increment {
         symbol: String,
-        value: u8,
+        value: f64,
     },
     GetAccuracy {
         symbol: String,
@@ -91,7 +91,7 @@ impl CounterActor {
 }
 
 fn calculate_average_accuracy<'a>(
-    values: impl Iterator<Item = &'a crate::engine::state::counters::SymbolCounters<u8>>,
+    values: impl Iterator<Item = &'a crate::engine::state::counters::SymbolCounters<f64>>,
 ) -> f64 {
     let values: Vec<_> = values.collect();
     let count = values.len();
@@ -104,7 +104,7 @@ fn calculate_average_accuracy<'a>(
 }
 
 fn calculate_average_shifted_accuracy<'a>(
-    values: impl Iterator<Item = &'a crate::engine::state::counters::SymbolCounters<u8>>,
+    values: impl Iterator<Item = &'a crate::engine::state::counters::SymbolCounters<f64>>,
     window: usize,
 ) -> f64 {
     let values: Vec<_> = values.collect();

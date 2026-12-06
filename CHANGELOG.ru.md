@@ -454,3 +454,4 @@
 
 6-12-2026:
   - SandboxCycle и Account удалены
+  - Success threshold has been replaced by Success percent

@@ -1,7 +1,6 @@
 use anyhow::{Result, anyhow};
 use indicatif::{ProgressBar, ProgressStyle};
 use log::{debug, info};
-use smartcore::metrics::mean_absolute_error;
 use sqlx::PgPool;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -120,23 +119,22 @@ impl TrainingCycle {
                 );
 
                 let target = targets.get("future_return").unwrap();
-                let mae = mean_absolute_error(&vec![target.clone()], &vec![prediction.unwrap()]);
-                let success: bool = mae < (self.config.behaviour.success_threshold);
+                let percent = ((target.clone() - prediction.unwrap()) / target.clone()).abs();
 
                 if self.config.prints.cycle.target {
                     debug!(
-                        "{} {}Pred: {:.5} | Target: {:.5} | MAE: {:.5}",
+                        "{} {}Pred: {:.5} | Target: {:.5} | Percent: {:.5}",
                         self.print_symbol,
                         Fore::White.as_str(),
                         prediction.unwrap(),
                         target,
-                        mae
+                        percent
                     );
                 }
 
-                self.update_counters(success, counter_tx).await;
+                self.update_counters(percent, counter_tx).await;
 
-                if !success {
+                if percent > self.config.behaviour.success_percent {
                     let last_candles = self.last_candles.clone().unwrap();
                     let last_predictions = self.last_predictions.clone().unwrap();
 
@@ -216,11 +214,11 @@ impl TrainingCycle {
 
         let mut phase = CyclePhase::Warmup;
 
-        let total = (all_candles.len() - 1 - OHLCV_FETCH_LEN) as u64;
+        let total = all_candles.len() - 1 - OHLCV_FETCH_LEN;
 
-        let mut threshold_counter: SymbolCounters<u8> = SymbolCounters::new(total as usize);
+        let mut counter: SymbolCounters<f64> = SymbolCounters::new(total);
 
-        let pb = ProgressBar::new(total);
+        let pb = ProgressBar::new(total as u64);
         pb.set_style(
             ProgressStyle::with_template(
                 "[{elapsed_precise}] {spinner:.green} [{bar:40.cyan/blue}] {pos}/{len} ({percent}%) ETA {eta_precise}"
@@ -250,14 +248,13 @@ impl TrainingCycle {
                 );
 
                 let target = targets.get("future_return").unwrap();
-                let mae = mean_absolute_error(&vec![target.clone()], &vec![prediction.unwrap()]);
+                let percent = ((target.clone() - prediction.unwrap()) / target.clone()).abs();
 
-                let success: bool = mae < self.config.behaviour.success_threshold;
+                counter.push(percent);
 
-                let threshold_value: u8 = success.into();
-                threshold_counter.push(threshold_value);
-
-                if !success && self.config.runtime.with_training {
+                if (percent > self.config.behaviour.success_percent)
+                    && self.config.runtime.with_training
+                {
                     let last_candles = self.last_candles.clone().unwrap();
 
                     let (tx, rx) = oneshot::channel();
@@ -291,7 +288,7 @@ impl TrainingCycle {
                     }
 
                     if self.config.runtime.with_training {
-                        let shifted_acc = threshold_counter.get_shifted_accuracy(3);
+                        let shifted_acc = counter.get_shifted_accuracy(3);
                         if shifted_acc.unwrap_or(0.0) == 0.0 {
                             let (tx, rx) = oneshot::channel();
                             let last_predictions = self.last_predictions.clone().unwrap();
@@ -353,10 +350,10 @@ impl TrainingCycle {
         tokio::time::sleep(Duration::from_secs(1)).await;
 
         info!(
-            "\n{} {}Threshold accuracy: {:.3}%",
+            "\n{} {}Percent accuracy: {:.3}%",
             self.print_symbol,
             Fore::Yellow.as_str(),
-            threshold_counter.get_accuracy()
+            counter.get_accuracy()
         );
 
         Ok(())

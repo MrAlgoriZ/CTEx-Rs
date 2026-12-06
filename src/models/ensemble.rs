@@ -1,7 +1,6 @@
 use anyhow::{Result, anyhow};
 use log::{debug, info};
 use smartcore::linalg::basic::matrix::DenseMatrix;
-use smartcore::metrics::mean_absolute_error;
 use sqlx::PgPool;
 use std::collections::{BTreeMap, HashMap};
 use tokio::sync::mpsc::Sender;
@@ -607,12 +606,10 @@ impl Model for Ensemble {
     async fn handle_mistakes(&mut self, true_data: DataMap, predicted_data: DataMap) -> Result<()> {
         for (k, v) in true_data.get_data().iter() {
             if let Some(predicted) = predicted_data.get(k) {
-                if mean_absolute_error(&vec![v.clone()], &vec![predicted.clone()])
-                    < self.config.behaviour.success_threshold
-                {
-                    self.counters.get_mut(k).push(1); // future_*
-                } else {
-                    self.counters.get_mut(k).push(0);
+                let percent = ((v.clone() - predicted.clone()) / v.clone()).abs();
+                self.counters.get_mut(k).push(percent); // future_*
+
+                if percent > self.config.behaviour.success_percent {
                     let model_tx = self
                         .get_model_by_name(k)
                         .ok_or_else(|| anyhow!("Model tx with name '{}' not found", k))?;

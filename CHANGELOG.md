@@ -453,3 +453,4 @@
 
 6-12-2026:
   - SandboxCycle and Account deleted
+  - Success threshold заменен на Success percent

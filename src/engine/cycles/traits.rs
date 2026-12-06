@@ -110,11 +110,11 @@ pub trait CycleWithModel: Cycle + CycleGettersForCycleWithModel {
         }
     }
 
-    async fn update_counters(&self, success: bool, counter_tx: &mpsc::Sender<CounterCommand>) {
+    async fn update_counters(&self, value: f64, counter_tx: &mpsc::Sender<CounterCommand>) {
         let _ = counter_tx
             .send(CounterCommand::Increment {
                 symbol: self.get_symbol().to_uppercase(),
-                value: success.into(),
+                value,
             })
             .await;
     }

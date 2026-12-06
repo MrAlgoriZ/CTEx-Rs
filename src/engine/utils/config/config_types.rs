@@ -35,13 +35,13 @@ pub enum MetricType {
     RMSE,
     R2,
     Acc,
-    Threshold,
+    Percent,
     RAll,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct BehaviourConfig {
-    pub success_threshold: f64,
+    pub success_percent: f64,
     pub accuracy_capacity: usize,
     pub predictions_capacity: usize,
 }
@@ -174,7 +174,7 @@ impl Default for Config {
                 },
             },
             behaviour: BehaviourConfig {
-                success_threshold: 0.125,
+                success_percent: 0.125,
                 accuracy_capacity: 192,
                 predictions_capacity: 96,
             },
@@ -256,7 +256,7 @@ impl Default for PrintsConfig {
 impl Default for BehaviourConfig {
     fn default() -> Self {
         BehaviourConfig {
-            success_threshold: 0.125,
+            success_percent: 0.125,
             accuracy_capacity: 192,
             predictions_capacity: 96,
         }
