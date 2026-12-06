@@ -2,7 +2,7 @@
 
 ![Status](https://img.shields.io/badge/status-completed-brightgreen) ![License](https://img.shields.io/badge/license-GPL-blue) ![Language](https://img.shields.io/badge/language-Rust-orange)
 
-Репозиторий представляет из себя реализацию проекта 'CTEx-Ai' на языке Rust. Проект CTEx-Ai это полноценная модульная realtime система для алгоритмического трейдинга на биржах (Binance) с использованием технологий машинного обучения
+Репозиторий представляет из себя реализацию проекта 'CTEx-Ai' на языке Rust. Проект CTEx-Ai это полноценная модульная realtime система для алгоритмических подсказок на биржах (Binance) с использованием технологий машинного обучения
 
 ## Запуск
 Чтобы запустить бинарный файл, вы должны подготовить окружение:
@@ -59,8 +59,12 @@ cargo build --release && ./target/release/CTEx-Rs
 │   └── uv.lock
 ├── CHANGELOG.md
 ├── config
+│   ├── backend.yaml
+│   ├── behaviour.yaml
+│   ├── exchange.yaml
 │   ├── model.yaml
-│   └── config.yaml
+│   ├── prints.yaml
+│   └── runtime.yaml
 ├── docs
 ├── LICENSE
 ├── README.md
@@ -104,14 +108,11 @@ cargo build --release && ./target/release/CTEx-Rs
     │   │   ├── loaderwm
     │   │   │   ├── cycle.rs
     │   │   │   └── mod.rs
-    │   │   ├── manager.rs
-    │   │   ├── mod.rs
-    │   │   ├── sandbox
-    │   │   │   ├── cycle.rs
-    │   │   │   └── mod.rs
     │   │   ├── training
     │   │   │   ├── cycle.rs
     │   │   │   └── mod.rs
+    │   │   ├── mod.rs
+    │   │   ├── manager.rs
     │   │   └── traits.rs
     │   ├── mod.rs
     │   ├── state
@@ -145,7 +146,3 @@ cargo build --release && ./target/release/CTEx-Rs
 
 - Email: [b.a.d.xdev@proton.me](mailto:b.a.d.xdev@proton.me)
 - Telegram: [@QmralgorizQ](https://t.me/QmralgorizQ)
-- Crypto: 
-  Network: Ethereum
-  Address: `0x1a98835815b2b47d6B4d4Ab830C369980Dcb9E69`
-  Currency: ETH
