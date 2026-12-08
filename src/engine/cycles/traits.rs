@@ -1,13 +1,11 @@
 use anyhow::{Result, anyhow};
 use chrono::Utc;
-use log::{debug, info};
+use log::info;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::sleep;
 
-use crate::data::data_interfaces::{Candle, DataMap, Timeframe};
-use crate::data::process::volatility::get_volatility;
-use crate::data::requests::ccxt::client::CCXTClient;
+use crate::data::data_interfaces::{DataMap, Timeframe};
 use crate::data::requests::database::standart::SQLStandart;
 use crate::engine::actors::counter::CounterCommand;
 use crate::engine::actors::model::ModelCommand;
@@ -18,7 +16,6 @@ pub trait CycleGetters {
     fn get_symbol(&self) -> &str;
     fn get_print_symbol(&self) -> &str;
     fn get_config(&self) -> &Config;
-    fn get_client(&self) -> &CCXTClient;
 }
 
 pub trait CycleGettersForCycleWithModel {
@@ -27,28 +24,6 @@ pub trait CycleGettersForCycleWithModel {
 }
 
 pub trait Cycle: CycleGetters {
-    fn print_volatility_status(&self, volatility: f64) {
-        debug!(
-            "{}Volatility on {} is {:.3}",
-            Fore::Yellow.as_str(),
-            self.get_symbol(),
-            volatility
-        );
-    }
-
-    async fn update_volatility(&self, volatility_obj: &mut f64) -> Result<()> {
-        let candles: Vec<Candle> = self
-            .get_client()
-            .fetch_ohlcv(
-                self.get_symbol(),
-                &self.get_config().exchange.timeframes.main_timeframe,
-                10,
-            )
-            .await?;
-        *volatility_obj = get_volatility(&candles);
-        Ok(())
-    }
-
     async fn wait_for_next_interval(&self) -> Result<()> {
         let timeframe = Timeframe::from_str(&self.get_config().exchange.timeframes.main_timeframe)
             .expect("Invalid timeframe in config!");

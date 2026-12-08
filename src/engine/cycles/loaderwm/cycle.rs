@@ -46,10 +46,6 @@ impl CycleGetters for LoaderWMCycle {
     fn get_config(&self) -> &Config {
         self.config
     }
-
-    fn get_client(&self) -> &CCXTClient {
-        &self.client
-    }
 }
 
 impl CycleGettersForCycleWithModel for LoaderWMCycle {
@@ -96,17 +92,12 @@ impl LoaderWMCycle {
         if self.client.test_symbol(&self.symbol).await.is_err() {
             return Err(CycleError::SymbolDoesNotExist);
         }
-        let mut volatility: f64 = 0.0;
 
         let mut phase = CyclePhase::Warmup;
         let mut prediction: Option<f64> = None;
 
         loop {
             self.wait_for_next_interval().await?;
-            if self.config.prints.cycle.volatility {
-                self.update_volatility(&mut volatility).await?;
-                self.print_volatility_status(volatility);
-            }
 
             let (candles, ohlcv) = self
                 .client

@@ -5,7 +5,6 @@ use sqlx::PgPool;
 
 use crate::data::data_interfaces::{Candle, CandleWithTimestamp, DataMap};
 use crate::data::process::data_collection::{OHLCV_FETCH_LEN, OHLCV_LEN, collect_targets};
-use crate::data::process::volatility::get_volatility;
 use crate::data::requests::ccxt::client::CCXTClient;
 use crate::data::requests::database::standart::SQLStandart;
 use crate::engine::cycles::CyclePhase;
@@ -38,10 +37,6 @@ impl CycleGetters for LoaderCycle {
     fn get_config(&self) -> &Config {
         self.config
     }
-
-    fn get_client(&self) -> &CCXTClient {
-        &self.client
-    }
 }
 
 impl Cycle for LoaderCycle {}
@@ -71,22 +66,6 @@ impl LoaderCycle {
     pub async fn run(mut self) -> Result<(), CycleError> {
         if self.client.test_symbol(&self.symbol).await.is_err() {
             return Err(CycleError::SymbolDoesNotExist);
-        }
-
-        let volatility: f64 = {
-            let candles: Vec<Candle> = self
-                .client
-                .fetch_ohlcv(
-                    &self.symbol,
-                    &self.config.exchange.timeframes.main_timeframe,
-                    10,
-                )
-                .await?;
-            get_volatility(&candles)
-        };
-
-        if self.config.prints.cycle.volatility {
-            self.print_volatility_status(volatility);
         }
 
         let mut phase: CyclePhase = CyclePhase::Warmup;
