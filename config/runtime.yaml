@@ -1,7 +1,7 @@
 type: backtest
 with_training: true
-with_saves: false
+with_saves: true
 with_model: true
-cycle_type: training
+cycle_type: loader
 mode: print
 prediction_target: future_return

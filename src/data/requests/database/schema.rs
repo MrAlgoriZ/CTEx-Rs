@@ -77,6 +77,77 @@ pub async fn ensure_dataset_table(pool: &sqlx::PgPool) -> Result<()> {
     Ok(())
 }
 
+/// Splits a PostgreSQL URL into everything before the database name and the
+/// database name itself.
+///
+/// Supports `postgresql://user:pass@host:port/dbname[?params]`. The database
+/// name is the path segment after the last slash of the authority.
+fn split_database_url(url: &str) -> Result<(String, String)> {
+    let (scheme, without_scheme) = if let Some(rest) = url.strip_prefix("postgresql://") {
+        ("postgresql", rest)
+    } else if let Some(rest) = url.strip_prefix("postgres://") {
+        ("postgres", rest)
+    } else {
+        return Err(anyhow!("DATABASE_URL must start with postgresql://"));
+    };
+
+    let (authority, database) = without_scheme
+        .split_once('/')
+        .ok_or_else(|| anyhow!("DATABASE_URL must contain a database name"))?;
+
+    if authority.is_empty() || database.is_empty() {
+        return Err(anyhow!("DATABASE_URL is missing the host or database name"));
+    }
+
+    // Strip any query parameters from the database name segment.
+    let database = database
+        .split(['?', '&'])
+        .next()
+        .unwrap_or(database)
+        .to_string();
+
+    Ok((format!("{scheme}://{authority}/"), database))
+}
+
+/// Creates the target database when it does not exist yet, using the
+/// server's default `postgres` maintenance database.
+///
+/// Together with [`ensure_dataset_table`] this means the whole storage layer
+/// bootstraps itself from a single `DATABASE_URL` in `.env`: an empty server
+/// becomes a fully usable project database on first startup.
+pub async fn ensure_database(url: &str) -> Result<()> {
+    let (prefix, database) = split_database_url(url)?;
+
+    validate_identifier(&database)
+        .with_context(|| format!("invalid database name '{database}' in DATABASE_URL"))?;
+
+    // Fast path: the database is already reachable.
+    if let Ok(pool) = sqlx::PgPool::connect(url).await {
+        pool.close().await;
+        return Ok(());
+    }
+
+    // The database itself is missing: create it through the maintenance
+    // database that every PostgreSQL server provides.
+    let maintenance = sqlx::PgPool::connect(&format!("{prefix}postgres"))
+        .await
+        .context(
+            "failed to reach the PostgreSQL server; check that it runs and DATABASE_URL is correct",
+        )?;
+
+    // CREATE DATABASE cannot run inside parameters, so identifiers are the
+    // only thing interpolated — and they are strictly validated above.
+    sqlx::query(&format!("CREATE DATABASE \"{database}\""))
+        .execute(&maintenance)
+        .await
+        .with_context(|| format!("failed to create database '{database}'"))?;
+
+    maintenance.close().await;
+    info!("Database '{database}' was created automatically");
+
+    Ok(())
+}
+
 /// Ensures every declared field exists as a column, adding whatever is
 /// missing. Returns the names of the newly created columns.
 pub async fn ensure_fields(pool: &sqlx::PgPool, fields: &[FieldSpec]) -> Result<Vec<String>> {
@@ -197,4 +268,40 @@ pub async fn check_completeness(
     }
 
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_standard_database_urls() {
+        let (prefix, database) =
+            split_database_url("postgresql://postgres:secret@localhost:5432/candles").unwrap();
+        assert_eq!(prefix, "postgresql://postgres:secret@localhost:5432/");
+        assert_eq!(database, "candles");
+    }
+
+    #[test]
+    fn accepts_the_postgres_scheme_and_strips_parameters() {
+        let (prefix, database) = split_database_url("postgres://user@host/db?sslmode=disable").unwrap();
+        assert_eq!(prefix, "postgres://user@host/");
+        assert_eq!(database, "db");
+    }
+
+    #[test]
+    fn rejects_malformed_urls() {
+        assert!(split_database_url("http://localhost/db").is_err());
+        assert!(split_database_url("postgresql://localhost").is_err());
+        assert!(split_database_url("postgresql://localhost/").is_err());
+    }
+
+    #[test]
+    fn validates_database_identifiers() {
+        assert!(validate_identifier("candles").is_ok());
+        assert!(validate_identifier("ctex_rs_2").is_ok());
+        assert!(validate_identifier("bad-name").is_err());
+        assert!(validate_identifier("drop; table").is_err());
+        assert!(validate_identifier("1abc").is_err());
+    }
 }

@@ -240,6 +240,35 @@ impl LayerSet {
     }
 }
 
+/// Applies the uniform three-field convention for one model output.
+///
+/// Every target `T` produces `T_pred` and `T_confidence`. Final-layer
+/// predictions additionally keep the raw target name `T` so callers can
+/// read the configured prediction target directly.
+fn merge_predictions(
+    predictions: &mut DataMap,
+    data: &mut DataMap,
+    key: &str,
+    value: f64,
+    is_final_layer: bool,
+    counters: &Counters,
+) {
+    if is_final_layer {
+        predictions.insert(key.to_string(), value);
+        data.insert(key.to_string(), value);
+    }
+
+    let confidence = counters
+        .get_option(key)
+        .map(|counter| counter.get_accuracy())
+        .unwrap_or(100.0);
+
+    let prediction_name = get_prediction_name(key);
+    predictions.insert(prediction_name.clone(), value);
+    data.insert(prediction_name, value);
+    data.insert(get_confidence_name(key), confidence);
+}
+
 /// An ensemble that combines an arbitrary number of layers and models.
 ///
 /// Each model has its own error counter keyed by target, and every layer also
@@ -523,23 +552,14 @@ impl Model for Ensemble {
                 })?;
 
                 for (key, value) in result.get_data().iter() {
-                    if is_final_layer {
-                        // Final layer predictions keep their raw target names
-                        // so callers can read the configured prediction target.
-                        predictions.insert(key.clone(), *value);
-                        data.insert(key.clone(), *value);
-                    } else {
-                        let prediction_name = get_prediction_name(key);
-                        predictions.insert(prediction_name.clone(), *value);
-                        data.insert(prediction_name, *value);
-
-                        let confidence = self
-                            .counters
-                            .get_option(key)
-                            .map(|counter| counter.get_accuracy())
-                            .unwrap_or(100.0);
-                        data.insert(get_confidence_name(key), confidence);
-                    }
+                    merge_predictions(
+                        &mut predictions,
+                        &mut data,
+                        key,
+                        *value,
+                        is_final_layer,
+                        &self.counters,
+                    );
                 }
             }
         }
@@ -702,6 +722,33 @@ mod tests {
                 "beta_confidence"
             ]
         );
+    }
+
+    #[test]
+    fn every_target_produces_the_three_field_convention() {
+        let mut counters = Counters::new(4);
+        counters.get_mut("alpha").push(0.2); // one sample -> 20% accuracy
+
+        let mut predictions = DataMap::new(None, BTreeMap::new());
+        let mut data = DataMap::new(None, BTreeMap::new());
+
+        // Intermediate layer: derived pair only, confidence from counters.
+        merge_predictions(&mut predictions, &mut data, "alpha", 1.5, false, &counters);
+        assert_eq!(data.get("alpha_pred"), Some(&1.5));
+        assert_eq!(data.get("alpha_confidence"), Some(&20.0));
+        assert!(data.get("alpha").is_none());
+
+        // Final layer: raw target name kept *plus* the same derived pair.
+        merge_predictions(&mut predictions, &mut data, "omega", 2.5, true, &counters);
+        assert_eq!(data.get("omega"), Some(&2.5));
+        assert_eq!(data.get("omega_pred"), Some(&2.5));
+        // No counter history for a fresh target -> neutral default.
+        assert_eq!(data.get("omega_confidence"), Some(&100.0));
+
+        // Both conventions flow into the prediction map as well.
+        assert_eq!(predictions.get("alpha_pred"), Some(&1.5));
+        assert_eq!(predictions.get("omega"), Some(&2.5));
+        assert_eq!(predictions.get("omega_pred"), Some(&2.5));
     }
 
     #[test]

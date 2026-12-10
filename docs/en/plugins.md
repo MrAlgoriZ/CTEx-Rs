@@ -81,7 +81,7 @@ target:
   n_estimators: 100
 ```
 
-At startup the core ensures the `dataset` table exists and adds a column for every declared field that is missing — no hardcoded schemas or column counts anywhere. Fields marked as targets are automatically available to Ensemble: reference them as `target_type` in `config/model.yaml` exactly as before. Regular fields flow into the base feature set discovered from the database schema.
+At startup the core ensures the database, the `dataset` table and every column exist: all `DATABASE_URL` needs is a running PostgreSQL server — a missing database, table or column is created automatically. Fields marked as targets are automatically available to Ensemble: reference them as `target_type` in `config/model.yaml` exactly as before. Every target additionally materialises three dataset fields — `*`, `*_pred` and `*_confidence` — which the ensemble fills with the prediction and its rolling confidence. Regular fields flow into the base feature set discovered from the database schema.
 
 The raw core itself contributes only time-based features (`hour_sin`, `hour_cos`, `minute_sin`, `minute_cos`, plus the `timeframe` length in seconds); everything else comes from plugins.
 

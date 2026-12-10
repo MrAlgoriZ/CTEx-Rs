@@ -1,29 +1,39 @@
 # Dynamic plugin system configuration.
 #
-# The core discovers every compiled plugin library in `plugins_dir`, reads its
-# metadata directly from the library's exported manifest (never from
-# plugin-specific files) and registers all declared fields in the database.
+# This configuration restores the pre-plugin-system behaviour inside the new
+# plugin wrapper: the resulting dataset is column-for-column identical to the
+# historical one —
 #
-# Entries below are optional: any plugin not mentioned here stays enabled with
-# all of its provided fields. Keys are plugin manifest names, so new plugins
-# work without touching this file or the core.
+#   * symbol / timeframe ......... provided by CCXT_Plugin (request plugin)
+#   * hour_sin, hour_cos,
+#     minute_sin, minute_cos,
+#     timeframe ................. collected by the raw core itself
+#   * 64 engineered features ..... provided by Additional_Plugin
+#     (return_*, vol_rolling_*, ema_*, rsi_*, macd_diff, zscore, ...)
+#   * 16 prediction targets ...... declared by Additional_Plugin with
+#     target: true (future_volatility ... position_size), exactly the fields
+#     the shipped config/model.yaml ensemble trains against.
+#
+# An empty `fields` list means "consume every field the plugin provides",
+# which is what the old hard-coded pipeline did implicitly.
 
-# Directory scanned for *.dll / *.so / *.dylib plugin libraries.
 plugins_dir: plugins
 
-# Minimum number of non-null rows required per mandatory column before model
-# training starts. Insufficient data triggers the automatic loader cycle.
-min_train_rows: 500
+# The old system trained on whatever rows already existed, with no threshold.
+# `min_train_rows: 1` reproduces that: automatic loading only kicks in when a
+# required column is completely empty (training on an empty database was
+# impossible before as well). Raise this value to enforce richer datasets.
+min_train_rows: 1
 
-# Per-plugin control. Examples:
-#
-# plugins:
-#   CCXT_Plugin:
-#     enabled: true            # false disables the plugin entirely
-#     fields: []               # empty = consume all provided fields
-#   Additional_Plugin:
-#     enabled: true
-#     fields:                  # restrict which of its fields are processed
-#       - return_1
-#       - future_return
-plugins: {}
+plugins:
+  # Request plugin: raw market data source. The core requires it unconditionally.
+  CCXT_Plugin:
+    enabled: true
+    fields: []            # symbol, timeframe — all provided fields
+
+  # Processing plugin: the former data_collection module verbatim.
+  # Window size (48 candles) and target-shaping thresholds live in its own
+  # config file: plugins/Additional_Plugin.yaml (ohlcv_len: 48 = old OHLCV_LEN).
+  Additional_Plugin:
+    enabled: true
+    fields: []            # all 64 features and all 16 targets

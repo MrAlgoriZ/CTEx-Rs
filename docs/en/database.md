@@ -2,6 +2,22 @@
 
 In the current Rust implementation, SQL queries use the `dataset` table. The application reads data from PostgreSQL via the `DATABASE_URL` environment variable.
 
+## Automatic initialization
+
+Storage bootstraps itself from `DATABASE_URL` alone. On first startup the application:
+
+1. creates the database itself when it does not exist (via the server's `postgres` maintenance database);
+2. creates the `dataset` table (`id`, `symbol`) when missing;
+3. registers every column declared by installed plugins, including `*_pred` and `*_confidence` columns for every prediction target.
+
+So the minimal setup is a running PostgreSQL server plus a `.env` file:
+
+```
+DATABASE_URL=postgresql://user:password@localhost:5432/your_database
+```
+
+The sections below describe the historical manual setup and are kept for reference.
+
 ## Create the database
 
 1. Open a terminal.

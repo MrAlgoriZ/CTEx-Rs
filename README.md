@@ -15,9 +15,13 @@ To run the binary, you must prepare the environment:
 Configs are created automatically, but their parameters can be changed. More details in the [documentation](docs/en/config.md). The dynamic plugin system is described in [plugins.md](docs/en/plugins.md).
 
 ## Database preparation
-The application creates and extends the `dataset` table automatically: every field declared by installed plugins is registered at startup, so no manual column list is required. Historical background on the table layout is in [database.md](docs/en/database.md).
-You must pass the database URL in the environment variable named DATABASE_URL.
-The format of this URL must be: `postgresql://example.user:example.password@example.ip:example.port/example.database`
+Nothing needs to be prepared manually: on the first startup the application creates the database itself (if it does not exist yet), then the `dataset` table and every column declared by installed plugins. The only requirement is a running PostgreSQL server and a `.env` file:
+
+```
+DATABASE_URL=postgresql://user:password@localhost:5432/your_database
+```
+
+Historical background on the table layout is in [database.md](docs/en/database.md).
 
 ## Build instructions
 Copy the files (access to the private repository is required)

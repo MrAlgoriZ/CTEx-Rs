@@ -30,6 +30,7 @@ use crate::data::data_interfaces::{CandleWithTimestamp, DataMap};
 use crate::data::requests::database::schema::{
     self, CORE_TIME_FIELDS, FieldSpec, RESERVED_COLUMNS,
 };
+use crate::data::requests::database::standart::{get_confidence_name, get_prediction_name};
 use crate::engine::utils::config::load_config::config;
 use crate::engine::utils::config::load_env::load_env;
 
@@ -481,6 +482,10 @@ pub async fn init_plugin_system() -> Result<(mpsc::Sender<PluginCommand>, Plugin
         .cloned();
 
     // --- Schema registration --------------------------------------------------
+    // The whole storage layer bootstraps from DATABASE_URL alone: database,
+    // table and every plugin-declared column are created when missing.
+    schema::ensure_database(&load_env().database_url).await?;
+
     let mut fields: Vec<FieldSpec> = Vec::new();
     let mut declared_features: Vec<String> = Vec::new();
     let mut declared_targets: Vec<String> = Vec::new();
@@ -508,6 +513,16 @@ pub async fn init_plugin_system() -> Result<(mpsc::Sender<PluginCommand>, Plugin
         }
         if entry.manifest.capabilities.process {
             warmup_window = warmup_window.max(entry.window);
+        }
+    }
+
+    // Every target used by an ensemble materialises three dataset fields:
+    // the target itself plus its prediction and confidence columns.
+    for target in &declared_targets {
+        for derived in [get_prediction_name(target), get_confidence_name(target)] {
+            if !fields.iter().any(|spec| spec.name == derived) {
+                fields.push(FieldSpec::numeric(derived));
+            }
         }
     }
 
