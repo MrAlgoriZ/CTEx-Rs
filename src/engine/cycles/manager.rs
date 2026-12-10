@@ -14,7 +14,6 @@ use crate::engine::actors::prediction::{PredictionsActor, PredictionsCommand};
 use crate::engine::cycles::loader::cycle::LoaderCycle;
 use crate::engine::cycles::loaderwm::cycle::LoaderWMCycle;
 use crate::engine::cycles::training::cycle::TrainingCycle;
-use crate::engine::utils::colors::Fore;
 use crate::engine::utils::config::config_types::{Config, CycleType, RuntimeType};
 use crate::engine::utils::config::load_config::config;
 use crate::engine::utils::config::load_env::load_env;
@@ -287,8 +286,7 @@ impl CycleSupervisor {
             CycleType::Loader => {
                 if let ModelStructure::Ensemble = config.model.model_struct {
                     warn!(
-                        "{}LoaderCycle not for Ensemble model type. Use LoaderWMCycle instead!",
-                        Fore::Yellow.as_str()
+                        "LoaderCycle not for Ensemble model type. Use LoaderWMCycle instead!"
                     );
                 }
                 let cycle = LoaderCycle::init(symbol.to_string(), plugin_tx.clone())
@@ -304,8 +302,7 @@ impl CycleSupervisor {
             CycleType::Loaderwm => {
                 if let ModelStructure::Single = config.model.model_struct {
                     warn!(
-                        "{}LoaderWMCycle not for Single model type. Use LoaderCycle instead!",
-                        Fore::Yellow.as_str()
+                        "LoaderWMCycle not for Single model type. Use LoaderCycle instead!"
                     );
                 }
                 let cycle = LoaderWMCycle::init(symbol.to_string(), plugin_tx.clone())

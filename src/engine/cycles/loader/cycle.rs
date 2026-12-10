@@ -1,6 +1,6 @@
 use anyhow::{Result, anyhow};
 use indicatif::{ProgressBar, ProgressStyle};
-use log::{debug, warn};
+use log::{debug, info, warn};
 use sqlx::PgPool;
 use tokio::sync::{mpsc, oneshot};
 
@@ -10,7 +10,6 @@ use crate::engine::actors::plugin::{PluginCommand, PluginOverview, split_declare
 use crate::engine::cycles::CyclePhase;
 use crate::engine::cycles::manager::CycleError;
 use crate::engine::cycles::traits::{Cycle, CycleGetters};
-use crate::engine::utils::colors::Fore;
 use crate::engine::utils::config::config_types::Config;
 use crate::engine::utils::config::load_config::config;
 use crate::engine::utils::config::load_env::load_env;
@@ -60,7 +59,7 @@ impl LoaderCycle {
         overview: PluginOverview,
     ) -> Self {
         LoaderCycle {
-            print_symbol: format!("{}{}:", Fore::Blue.as_str(), symbol),
+            print_symbol: format!("{symbol}:"),
             symbol,
             last_candles: None,
             config,
@@ -153,7 +152,13 @@ impl LoaderCycle {
             .await
         {
             Ok(()) => Ok(true),
-            Err(CycleError::AnyhowError(_)) => Ok(false),
+            Err(CycleError::AnyhowError(error)) => {
+                // Log the underlying reason: an unreachable exchange service
+                // and a genuinely unknown symbol produce very different
+                // operator actions but both surface here.
+                warn!("{} Symbol check failed: {error}", self.print_symbol);
+                Ok(false)
+            }
             Err(other) => Err(other),
         }
     }
@@ -176,9 +181,8 @@ impl LoaderCycle {
             if self.config.prints.cycle.target {
                 if let Some(target) = targets.get(&self.config.runtime.prediction_target) {
                     debug!(
-                        "{} {}Target: {:.5}",
+                        "{} Target: {:.5}",
                         self.print_symbol,
-                        Fore::White.as_str(),
                         target,
                     );
                 }
@@ -203,11 +207,7 @@ impl LoaderCycle {
             return Err(CycleError::SymbolDoesNotExist);
         }
 
-        println!(
-            "{} {}Backtest has started!\n",
-            self.print_symbol,
-            Fore::Yellow.as_str()
-        );
+        info!("{} Backtest has started!", self.print_symbol);
 
         let all_candles: Vec<CandleWithTimestamp> = self.fetch_candles(Some(1000)).await?;
 
@@ -251,11 +251,9 @@ impl LoaderCycle {
         }
 
         pb.finish_with_message(format!(
-            "{} {}Backtest has finished!",
-            self.print_symbol,
-            Fore::Green.as_str()
+            "{} Backtest has finished!",
+            self.print_symbol
         ));
-        println!();
 
         Ok(())
     }
@@ -264,11 +262,19 @@ impl LoaderCycle {
     async fn save_data(&self, data: DataMap, pool: &PgPool) -> Result<()> {
         let saves_enabled = self.config.runtime.with_saves || self.force_saves;
 
-        if data.contains(&self.config.runtime.prediction_target) && saves_enabled {
-            SQLStandart::insert_row(pool, data).await?;
-            Ok(())
-        } else {
-            Err(anyhow!("DataMap must has the target!"))
+        // Persistence disabled: the cycle keeps running, it simply does not
+        // write rows anywhere.
+        if !saves_enabled {
+            return Ok(());
         }
+
+        if !data.contains(&self.config.runtime.prediction_target) {
+            return Err(anyhow!(
+                "DataMap must contain the prediction target '{}'!",
+                self.config.runtime.prediction_target
+            ));
+        }
+
+        SQLStandart::insert_row(pool, data).await
     }
 }

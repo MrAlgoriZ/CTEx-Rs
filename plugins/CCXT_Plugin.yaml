@@ -3,7 +3,7 @@
 # without recompiling anything.
 
 # Exchange identifier understood by the ccxt service (e.g. binance).
-main_exchange: binance
+main_exchange: mexc
 
 # Addresses of ccxt service instances, tried by workload priority.
 servers:

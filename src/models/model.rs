@@ -11,7 +11,6 @@ use tokio::sync::{mpsc, oneshot};
 use crate::data::data_interfaces::DataMap;
 use crate::data::requests::database::standart::{SQLStandart, is_derived_field};
 use crate::engine::actors::prediction::PredictionsCommand;
-use crate::engine::utils::colors::Fore;
 use crate::engine::utils::config::config_types::{Config, MetricType};
 use crate::models::SingleModelParams;
 use crate::models::ensemble::Ensemble;
@@ -122,15 +121,13 @@ pub trait Model: ModelDependencies {
 
         if self.get_config().prints.model.skipped_values {
             debug!(
-                "{}[{}] Skipped rows: {} (NaN in target), {} (NaN in features)",
-                Fore::Yellow.as_str(),
+                "[{}] Skipped rows: {} (NaN in target), {} (NaN in features)",
                 Utc::now().format("%H:%M:%S"),
                 skipped_nan_target,
                 skipped_nan_features
             );
             debug!(
-                "{}[{}] Remaining {} valid rows from {}",
-                Fore::Green.as_str(),
+                "[{}] Remaining {} valid rows from {}",
                 Utc::now().format("%H:%M:%S"),
                 x_rows.len(),
                 n_samples
@@ -199,37 +196,32 @@ pub trait Model: ModelDependencies {
             MetricType::RAll => {
                 if self.get_config().prints.model.metrics {
                     info!(
-                        "{}[{}] MAE for {}: {:.3} pp",
-                        Fore::White.as_str(),
+                        "[{}] MAE for {}: {:.3} pp",
                         Utc::now().format("%H:%M:%S"),
                         self.get_name(),
                         mae
                     );
                     info!(
-                        "{}[{}] MSE for {}: {:.3} (pp²)",
-                        Fore::White.as_str(),
+                        "[{}] MSE for {}: {:.3} (pp²)",
                         Utc::now().format("%H:%M:%S"),
                         self.get_name(),
                         mse
                     );
                     info!(
-                        "{}[{}] R2 for {}: {:.3}",
-                        Fore::White.as_str(),
+                        "[{}] R2 for {}: {:.3}",
                         Utc::now().format("%H:%M:%S"),
                         self.get_name(),
                         r2_score
                     );
                     info!(
-                        "{}[{}] Acc at success percent {} for {}: {:.3}%",
-                        Fore::White.as_str(),
+                        "[{}] Acc at success percent {} for {}: {:.3}%",
                         Utc::now().format("%H:%M:%S"),
                         self.get_config().behaviour.success_percent,
                         self.get_name(),
                         percent * 100.0
                     );
                     info!(
-                        "{}[{}] RMSE for {}: {:.3} pp",
-                        Fore::White.as_str(),
+                        "[{}] RMSE for {}: {:.3} pp",
                         Utc::now().format("%H:%M:%S"),
                         self.get_name(),
                         rmse
@@ -240,8 +232,7 @@ pub trait Model: ModelDependencies {
             MetricType::Percent => {
                 if self.get_config().prints.model.metrics {
                     info!(
-                        "{}[{}] Acc at percent {} for {}: {:.3}%",
-                        Fore::White.as_str(),
+                        "[{}] Acc at percent {} for {}: {:.3}%",
                         Utc::now().format("%H:%M:%S"),
                         self.get_config().behaviour.success_percent,
                         self.get_name(),
@@ -253,8 +244,7 @@ pub trait Model: ModelDependencies {
             MetricType::MAE => {
                 if self.get_config().prints.model.metrics {
                     info!(
-                        "{}[{}] MAE for {}: {:.3} pp",
-                        Fore::White.as_str(),
+                        "[{}] MAE for {}: {:.3} pp",
                         Utc::now().format("%H:%M:%S"),
                         self.get_name(),
                         mae
@@ -265,8 +255,7 @@ pub trait Model: ModelDependencies {
             MetricType::MSE => {
                 if self.get_config().prints.model.metrics {
                     info!(
-                        "{}[{}] MSE for {}: {:.3} pp",
-                        Fore::White.as_str(),
+                        "[{}] MSE for {}: {:.3} pp",
                         Utc::now().format("%H:%M:%S"),
                         self.get_name(),
                         mse
@@ -277,8 +266,7 @@ pub trait Model: ModelDependencies {
             MetricType::R2 => {
                 if self.get_config().prints.model.metrics {
                     info!(
-                        "{}[{}] R2 for {}: {:.3}",
-                        Fore::White.as_str(),
+                        "[{}] R2 for {}: {:.3}",
                         Utc::now().format("%H:%M:%S"),
                         self.get_name(),
                         r2_score
@@ -289,8 +277,7 @@ pub trait Model: ModelDependencies {
             MetricType::RMSE => {
                 if self.get_config().prints.model.metrics {
                     info!(
-                        "{}[{}] RMSE for {}: {:.3} pp",
-                        Fore::White.as_str(),
+                        "[{}] RMSE for {}: {:.3} pp",
                         Utc::now().format("%H:%M:%S"),
                         self.get_name(),
                         rmse
@@ -305,8 +292,7 @@ pub trait Model: ModelDependencies {
                 );
                 if self.get_config().prints.model.metrics {
                     info!(
-                        "{}[{}] Accuracy for {}: {:.3} pp",
-                        Fore::White.as_str(),
+                        "[{}] Accuracy for {}: {:.3} pp",
                         Utc::now().format("%H:%M:%S"),
                         self.get_name(),
                         acc

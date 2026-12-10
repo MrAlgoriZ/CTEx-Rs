@@ -1,6 +1,6 @@
 use anyhow::{Result, anyhow};
 use indicatif::{ProgressBar, ProgressStyle};
-use log::{debug, info};
+use log::{debug, info, warn};
 use sqlx::PgPool;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -18,7 +18,6 @@ use crate::engine::cycles::traits::{
 };
 use crate::engine::state::chain::Block;
 use crate::engine::state::counters::SymbolCounters;
-use crate::engine::utils::colors::Fore;
 use crate::engine::utils::config::config_types::Config;
 use crate::engine::utils::config::load_config::config;
 use crate::engine::utils::config::load_env::load_env;
@@ -71,7 +70,7 @@ impl TrainingCycle {
         config: &'static Config,
     ) -> Self {
         TrainingCycle {
-            print_symbol: format!("{}{}:", Fore::Blue.as_str(), symbol),
+            print_symbol: format!("{symbol}:"),
             symbol,
             last_candles: None,
             last_predictions: None,
@@ -159,7 +158,13 @@ impl TrainingCycle {
             .await
         {
             Ok(()) => Ok(true),
-            Err(CycleError::AnyhowError(_)) => Ok(false),
+            Err(CycleError::AnyhowError(error)) => {
+                // Log the underlying reason: an unreachable exchange service
+                // and a genuinely unknown symbol produce very different
+                // operator actions but both surface here.
+                warn!("{} Symbol check failed: {error}", self.print_symbol);
+                Ok(false)
+            }
             Err(other) => Err(other),
         }
     }
@@ -193,9 +198,8 @@ impl TrainingCycle {
 
                 if self.config.prints.cycle.target {
                     debug!(
-                        "{} {}Pred: {:.5} | Target: {:.5} | Percent: {:.5}",
+                        "{} Pred: {:.5} | Target: {:.5} | Percent: {:.5}",
                         self.print_symbol,
-                        Fore::White.as_str(),
                         prediction.unwrap(),
                         target,
                         percent
@@ -276,11 +280,7 @@ impl TrainingCycle {
             return Err(CycleError::SymbolDoesNotExist);
         }
 
-        println!(
-            "{} {}Backtest has started!\n",
-            self.print_symbol,
-            Fore::Yellow.as_str()
-        );
+        info!("{} Backtest has started!", self.print_symbol);
 
         let mut prediction: Option<f64> = None;
 
@@ -406,9 +406,8 @@ impl TrainingCycle {
         }
 
         pb.finish_with_message(format!(
-            "{} {}Backtest has finished!",
-            self.print_symbol,
-            Fore::Green.as_str()
+            "{} Backtest has finished!",
+            self.print_symbol
         ));
 
         if let Some(ctx) = chain_tx {
@@ -425,9 +424,8 @@ impl TrainingCycle {
         tokio::time::sleep(Duration::from_secs(1)).await;
 
         info!(
-            "\n{} {}Percent accuracy: {:.3}%",
+            "{} Percent accuracy: {:.3}%",
             self.print_symbol,
-            Fore::Yellow.as_str(),
             counter.get_accuracy()
         );
 

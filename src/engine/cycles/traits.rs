@@ -9,7 +9,6 @@ use crate::data::data_interfaces::{DataMap, Timeframe};
 use crate::data::requests::database::standart::SQLStandart;
 use crate::engine::actors::counter::CounterCommand;
 use crate::engine::actors::model::ModelCommand;
-use crate::engine::utils::colors::Fore;
 use crate::engine::utils::config::config_types::Config;
 
 pub trait CycleGetters {
@@ -181,9 +180,8 @@ pub trait CycleWithModel: Cycle + CycleGettersForCycleWithModel {
 
         if let (Ok(Some(local_acc)), Ok(global_acc)) = (rx_local.await, rx_global.await) {
             info!(
-                "{} {}L ACC {:.2}% | G ACC {:.2}%",
+                "{} L ACC {:.2}% | G ACC {:.2}%",
                 self.get_print_symbol(),
-                Fore::White.as_str(),
                 local_acc,
                 global_acc
             );

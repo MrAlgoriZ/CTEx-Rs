@@ -824,12 +824,8 @@ async fn run_pipeline(
             .with_context(|| format!("process task for plugin '{name}' panicked"))?
             .with_context(|| format!("plugin '{name}' failed"))?;
 
-        let response: ctex_plugin_api::ProcessResponse = serde_json::from_value(
-            data.get("values")
-                .cloned()
-                .unwrap_or(serde_json::Value::Object(Default::default())),
-        )
-        .with_context(|| format!("plugin '{name}' returned a malformed payload"))?;
+        let response = parse_process_response(data)
+            .with_context(|| format!("plugin '{name}' returned a malformed payload"))?;
 
         let filtered: BTreeMap<String, f64> = if selected.is_empty() {
             response.values
@@ -846,6 +842,17 @@ async fn run_pipeline(
     }
 
     Ok(map)
+}
+
+/// Unpacks the payload of a processing plugin response.
+///
+/// The plugin returns a serialized [`ctex_plugin_api::ProcessResponse`]
+/// directly as the response `data`; the core must not unwrap any field
+/// before parsing it.
+fn parse_process_response(
+    data: serde_json::Value,
+) -> Result<ctex_plugin_api::ProcessResponse> {
+    serde_json::from_value(data).context("process payload does not match ProcessResponse")
 }
 
 fn build_process_request(
@@ -960,6 +967,25 @@ mod tests {
 
         let error = topological_sort(&enabled, &manifests).unwrap_err();
         assert!(error.to_string().contains("dependency cycle"));
+    }
+
+    #[test]
+    fn process_response_parses_from_the_plugin_envelope() {
+        // Reproduces the exact FFI flow: the plugin serializes a
+        // ProcessResponse as its operation result, `guarded` wraps it into a
+        // Response envelope, and the core unpacks `data` before parsing.
+        let values = BTreeMap::from([("return_1".to_string(), 1.5)]);
+        let payload =
+            serde_json::to_value(ctex_plugin_api::ProcessResponse { values: values.clone() })
+                .expect("payload serializes");
+        let envelope = ctex_plugin_api::Response::ok(payload);
+
+        let parsed: ctex_plugin_api::Response =
+            serde_json::from_str(&envelope).expect("envelope parses");
+        let data = parsed.data.expect("successful response carries data");
+
+        let response = parse_process_response(data).expect("ProcessResponse must parse directly");
+        assert_eq!(response.values, values);
     }
 
     #[test]

@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 
 use crate::data::data_interfaces::DataMap;
 use crate::data::requests::database::standart::SQLStandart;
-use crate::engine::utils::colors::Fore;
 
 impl SQLStandart {
     /// Loads every row from the `dataset` table using this standard's dynamic
@@ -88,7 +87,7 @@ impl SQLStandart {
         }
 
         q.execute(pool).await.map_err(|e| {
-            error!("{}Data not saved to database: {:?}", Fore::Red.as_str(), e);
+            error!("Data not saved to database: {e:?}");
             anyhow!(format!("{e}"))
         })?;
 

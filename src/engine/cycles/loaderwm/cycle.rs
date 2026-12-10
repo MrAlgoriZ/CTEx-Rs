@@ -18,7 +18,6 @@ use crate::engine::cycles::traits::{
 };
 use crate::engine::state::chain::Block;
 use crate::engine::state::counters::SymbolCounters;
-use crate::engine::utils::colors::Fore;
 use crate::engine::utils::config::config_types::Config;
 use crate::engine::utils::config::load_config::config;
 use crate::engine::utils::config::load_env::load_env;
@@ -76,7 +75,7 @@ impl LoaderWMCycle {
         config: &'static Config,
     ) -> Self {
         LoaderWMCycle {
-            print_symbol: format!("{}{}:", Fore::Blue.as_str(), symbol),
+            print_symbol: format!("{symbol}:"),
             symbol,
             last_candles: None,
             last_predictions: None,
@@ -168,7 +167,13 @@ impl LoaderWMCycle {
             .await
         {
             Ok(()) => Ok(true),
-            Err(CycleError::AnyhowError(_)) => Ok(false),
+            Err(CycleError::AnyhowError(error)) => {
+                // Log the underlying reason: an unreachable exchange service
+                // and a genuinely unknown symbol produce very different
+                // operator actions but both surface here.
+                warn!("{} Symbol check failed: {error}", self.print_symbol);
+                Ok(false)
+            }
             Err(other) => Err(other),
         }
     }
@@ -202,9 +207,8 @@ impl LoaderWMCycle {
 
                 if self.config.prints.cycle.target {
                     debug!(
-                        "{} {}Pred: {:.5} | Target: {:.5} | Percent {:.5}",
+                        "{} Pred: {:.5} | Target: {:.5} | Percent {:.5}",
                         self.print_symbol,
-                        Fore::White.as_str(),
                         prediction.unwrap(),
                         target,
                         percent
@@ -295,11 +299,7 @@ impl LoaderWMCycle {
         let mut phase = CyclePhase::Warmup;
         let mut prediction: Option<f64> = None;
 
-        println!(
-            "{} {}Backtest has started!\n",
-            self.print_symbol,
-            Fore::Yellow.as_str()
-        );
+        info!("{} Backtest has started!", self.print_symbol);
 
         let all_candles = self.fetch_candles(Some(1000)).await?;
 
@@ -433,9 +433,8 @@ impl LoaderWMCycle {
         }
 
         pb.finish_with_message(format!(
-            "{} {}Backtest has finished!",
-            self.print_symbol,
-            Fore::Green.as_str()
+            "{} Backtest has finished!",
+            self.print_symbol
         ));
 
         if let Some(ctx) = chain_tx {
@@ -452,9 +451,8 @@ impl LoaderWMCycle {
         tokio::time::sleep(Duration::from_secs(1)).await;
 
         info!(
-            "\n{} {}Percent accuracy: {:.3}%",
+            "{} Percent accuracy: {:.3}%",
             self.print_symbol,
-            Fore::Yellow.as_str(),
             counter.get_accuracy()
         );
         Ok(())

@@ -11,6 +11,7 @@ use crate::engine::utils::log::setup_logger;
 
 use anyhow::Result;
 use dotenvy::dotenv;
+use log::info;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::LazyLock;
@@ -82,14 +83,14 @@ async fn main() -> Result<()> {
         });
 
         tokio::select! {
-            _ = api_task => println!("API has finished!"),
+            _ = api_task => info!("API has finished!"),
             _ = tokio::signal::ctrl_c() => {
-                println!("Termination signal received!");
+                info!("Termination signal received!");
             }
         }
     } else {
         tokio::signal::ctrl_c().await.unwrap();
-        println!("Termination signal received!");
+        info!("Termination signal received!");
     }
 
     Ok(())

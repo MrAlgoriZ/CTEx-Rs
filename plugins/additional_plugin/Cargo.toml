@@ -5,7 +5,7 @@ edition = "2024"
 description = "Additional processing plugin for CTEx-Rs (feature and target engineering)"
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ctex-plugin-api = { path = "../../plugin_api" }

@@ -5,7 +5,7 @@ edition = "2024"
 description = "CCXT request plugin for CTEx-Rs"
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ctex-plugin-api = { path = "../../plugin_api" }
