@@ -1,4 +1,3 @@
-pub mod background;
 pub mod loader;
 pub mod loaderwm;
 pub mod manager;

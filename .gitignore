@@ -23,3 +23,8 @@ Thumbs.db
 
 excalidraw/
 *.excalidraw
+
+# Compiled plugin libraries (built by scripts/build_plugins.py)
+/plugins/*.dll
+/plugins/*.so
+/plugins/*.dylib

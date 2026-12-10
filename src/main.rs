@@ -4,6 +4,7 @@ mod engine;
 mod models;
 
 use crate::backend::app::Api;
+use crate::engine::actors::plugin::{PluginCommand, init_plugin_system};
 use crate::engine::cycles::manager::CycleManager;
 use crate::engine::utils::config::load_config::{config, ensure_config_exists, load_config};
 use crate::engine::utils::log::setup_logger;
@@ -32,6 +33,9 @@ static PRINTS_CONFIG_PATH: LazyPath = LazyLock::new(|| ["config", "prints.yaml"]
 static RUNTIME_CONFIG_PATH: LazyPath =
     LazyLock::new(|| ["config", "runtime.yaml"].iter().collect());
 
+static PLUGINS_CONFIG_PATH: LazyPath =
+    LazyLock::new(|| ["config", "plugins.yaml"].iter().collect());
+
 #[tokio::main]
 async fn main() -> Result<()> {
     setup_logger()?;
@@ -43,18 +47,27 @@ async fn main() -> Result<()> {
         &*EXCHANGE_CONFIG_PATH,
         &*PRINTS_CONFIG_PATH,
         &*RUNTIME_CONFIG_PATH,
+        &*PLUGINS_CONFIG_PATH,
     ]);
     dotenv().ok();
 
     load_config()?;
     let symbols = config().exchange.symbols.clone();
 
+    // Discover, validate, initialize and register every installed plugin.
+    // Any plugin problem (missing required plugin, broken dependency chain,
+    // ABI mismatch, schema failure) terminates startup with a clear error.
+    let (plugin_tx, _overview): (
+        tokio::sync::mpsc::Sender<PluginCommand>,
+        _,
+    ) = init_plugin_system().await?;
+
     let mut cycle_types = HashMap::new();
     for symbol in symbols.clone().into_iter() {
         cycle_types.insert(symbol, config().runtime.cycle_type);
     }
 
-    let mut manager = CycleManager::new().await;
+    let mut manager = CycleManager::new(plugin_tx).await;
 
     manager.run_all(symbols, cycle_types).await?;
 

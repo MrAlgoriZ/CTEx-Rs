@@ -1,5 +1,5 @@
-use crate::data::data_interfaces::Candle;
-use crate::data::process::features::auxiliary::*;
+use super::auxiliary::*;
+use super::Candle;
 
 pub fn return_k(candles: &[Candle], k: usize) -> f64 {
     let n = candles.len();
@@ -453,16 +453,21 @@ pub fn liquidity_drop_probability_n(candles: &[Candle], n: usize, k: f64) -> f64
     safed(count as f64 / (n - 1) as f64)
 }
 
-pub fn calculate_action_type(future_return: f64, risk_score: f64, threshold: f64) -> f64 {
+pub fn calculate_action_type(
+    future_return: f64,
+    risk_score: f64,
+    threshold: f64,
+    move_threshold: f64,
+) -> f64 {
     if risk_score > threshold {
         return 0.0;
     }
 
-    if future_return > 0.001 {
+    if future_return > move_threshold {
         return 1.0;
     }
 
-    if future_return < -0.001 {
+    if future_return < -move_threshold {
         return 2.0;
     }
 

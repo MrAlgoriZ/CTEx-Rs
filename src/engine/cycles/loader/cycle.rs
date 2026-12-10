@@ -2,11 +2,11 @@ use anyhow::{Result, anyhow};
 use indicatif::{ProgressBar, ProgressStyle};
 use log::{debug, warn};
 use sqlx::PgPool;
+use tokio::sync::{mpsc, oneshot};
 
-use crate::data::data_interfaces::{Candle, CandleWithTimestamp, DataMap};
-use crate::data::process::data_collection::{OHLCV_FETCH_LEN, OHLCV_LEN, collect_targets};
-use crate::data::requests::ccxt::client::CCXTClient;
+use crate::data::data_interfaces::{CandleWithTimestamp, DataMap};
 use crate::data::requests::database::standart::SQLStandart;
+use crate::engine::actors::plugin::{PluginCommand, PluginOverview, split_declared};
 use crate::engine::cycles::CyclePhase;
 use crate::engine::cycles::manager::CycleError;
 use crate::engine::cycles::traits::{Cycle, CycleGetters};
@@ -15,14 +15,24 @@ use crate::engine::utils::config::config_types::Config;
 use crate::engine::utils::config::load_config::config;
 use crate::engine::utils::config::load_env::load_env;
 
+/// Loads dataset rows into the database.
+///
+/// All feature/target knowledge comes from enabled plugins through the
+/// unified plugin interface: this cycle only orchestrates collection, saving
+/// and warm-up handling, with a window size reported by the plugins themselves.
 pub struct LoaderCycle {
     pub symbol: String,
     last_candles: Option<DataMap>,
-    last_close: Option<f64>,
     config: &'static Config,
     print_symbol: String,
-    client: CCXTClient,
+    plugin_tx: mpsc::Sender<PluginCommand>,
     pool: PgPool,
+    targets: Vec<String>,
+    warmup: usize,
+    /// Set for automatic training-data loading: persist rows even when
+    /// `runtime.with_saves` is disabled, because the whole point is to
+    /// populate the dataset before training.
+    pub(crate) force_saves: bool,
 }
 
 impl CycleGetters for LoaderCycle {
@@ -42,29 +52,116 @@ impl CycleGetters for LoaderCycle {
 impl Cycle for LoaderCycle {}
 
 impl LoaderCycle {
-    fn new(symbol: String, client: CCXTClient, pool: PgPool, config: &'static Config) -> Self {
+    fn new(
+        symbol: String,
+        plugin_tx: mpsc::Sender<PluginCommand>,
+        pool: PgPool,
+        config: &'static Config,
+        overview: PluginOverview,
+    ) -> Self {
         LoaderCycle {
             print_symbol: format!("{}{}:", Fore::Blue.as_str(), symbol),
             symbol,
             last_candles: None,
-            last_close: None,
             config,
-            client,
+            plugin_tx,
             pool,
+            targets: overview.declared_targets,
+            warmup: overview.warmup_window,
+            force_saves: false,
         }
     }
 
-    pub async fn init(symbol: String, client: CCXTClient) -> Result<Self> {
+    pub async fn init(symbol: String, plugin_tx: mpsc::Sender<PluginCommand>) -> Result<Self> {
         let pool = PgPool::connect(&load_env().database_url).await?;
         let config = config();
         if !config.runtime.with_saves {
             warn!("Loader must support saves!");
         }
-        Ok(Self::new(symbol, client, pool, config))
+
+        let overview = crate::engine::actors::plugin::plugin_overview(&plugin_tx).await?;
+
+        Ok(Self::new(symbol, plugin_tx, pool, config, overview))
     }
 
+    // --- Plugin communication ------------------------------------------------
+
+    async fn command_result<T>(
+        &self,
+        send: impl FnOnce(oneshot::Sender<Result<T>>) -> PluginCommand,
+    ) -> Result<T, CycleError> {
+        let (tx, rx) = oneshot::channel();
+        self.plugin_tx
+            .send(send(tx))
+            .await
+            .map_err(|e| CycleError::AnyhowError(anyhow!(e)))?;
+
+        rx.await
+            .map_err(|e| CycleError::AnyhowError(anyhow!(e)))?
+            .map_err(CycleError::AnyhowError)
+    }
+
+    async fn collect_latest(&self) -> Result<DataMap, CycleError> {
+        let timeframe = self.config.exchange.timeframes.main_timeframe.clone();
+        let symbol = self.symbol.clone();
+
+        self.command_result(move |respond_to| PluginCommand::CollectLatest {
+            symbol,
+            timeframe,
+            respond_to,
+        })
+        .await
+    }
+
+    async fn process_slice(
+        &self,
+        candles: Vec<CandleWithTimestamp>,
+    ) -> Result<DataMap, CycleError> {
+        let timeframe = self.config.exchange.timeframes.main_timeframe.clone();
+        let symbol = self.symbol.clone();
+
+        self.command_result(move |respond_to| PluginCommand::ProcessSlice {
+            symbol,
+            timeframe,
+            candles,
+            respond_to,
+        })
+        .await
+    }
+
+    async fn fetch_candles(
+        &self,
+        limit: Option<usize>,
+    ) -> Result<Vec<CandleWithTimestamp>, CycleError> {
+        let timeframe = self.config.exchange.timeframes.main_timeframe.clone();
+        let symbol = self.symbol.clone();
+
+        self.command_result(move |respond_to| PluginCommand::FetchCandles {
+            symbol,
+            timeframe,
+            limit,
+            respond_to,
+        })
+        .await
+    }
+
+    async fn check_symbol(&self) -> Result<bool, CycleError> {
+        let symbol = self.symbol.clone();
+
+        match self
+            .command_result(move |respond_to| PluginCommand::CheckSymbol { symbol, respond_to })
+            .await
+        {
+            Ok(()) => Ok(true),
+            Err(CycleError::AnyhowError(_)) => Ok(false),
+            Err(other) => Err(other),
+        }
+    }
+
+    // --- Cycles ----------------------------------------------------------------
+
     pub async fn run(mut self) -> Result<(), CycleError> {
-        if self.client.test_symbol(&self.symbol).await.is_err() {
+        if !self.check_symbol().await? {
             return Err(CycleError::SymbolDoesNotExist);
         }
 
@@ -72,40 +169,12 @@ impl LoaderCycle {
 
         loop {
             self.wait_for_next_interval().await?;
-            let (candles, ohlcv) = self
-                .client
-                .collect_all(
-                    &self.symbol,
-                    &self.config.exchange.timeframes.main_timeframe,
-                )
-                .await?;
-            let close = if self.config.prints.cycle.target {
-                Some(
-                    self.client
-                        .fetch_ohlcv(
-                            &self.symbol,
-                            &self.config.exchange.timeframes.main_timeframe,
-                            2,
-                        )
-                        .await?[0]
-                        .close,
-                )
-            } else {
-                None
-            };
 
-            if let CyclePhase::Active = phase {
-                let last_candles = self.last_candles.clone().unwrap();
-                let targets = DataMap::new(
-                    Some(self.get_symbol().to_string()),
-                    collect_targets(ohlcv[..OHLCV_LEN].try_into().unwrap()),
-                );
+            let collected = self.collect_latest().await?;
+            let (features, targets) = split_declared(collected, &self.targets);
 
-                if self.config.prints.cycle.target {
-                    let target = targets
-                        .get(&self.config.runtime.prediction_target)
-                        .ok_or_else(|| anyhow!("Target is missing in collected data"))?;
-
+            if self.config.prints.cycle.target {
+                if let Some(target) = targets.get(&self.config.runtime.prediction_target) {
                     debug!(
                         "{} {}Target: {:.5}",
                         self.print_symbol,
@@ -113,20 +182,24 @@ impl LoaderCycle {
                         target,
                     );
                 }
+            }
 
+            if let CyclePhase::Active = phase {
+                // Features lag one candle behind their targets: the row saved
+                // now pairs the previous tick's features with fresh targets.
+                let last_candles = self.last_candles.clone().unwrap();
                 self.save_data(last_candles + targets, &self.pool)
                     .await
-                    .unwrap();
+                    .map_err(CycleError::AnyhowError)?;
             }
 
             phase = CyclePhase::Active;
-            self.last_candles = Some(candles);
-            self.last_close = close;
+            self.last_candles = Some(features);
         }
     }
 
     pub async fn run_backtest(mut self) -> Result<(), CycleError> {
-        if self.client.test_symbol(&self.symbol).await.is_err() {
+        if !self.check_symbol().await? {
             return Err(CycleError::SymbolDoesNotExist);
         }
 
@@ -136,16 +209,17 @@ impl LoaderCycle {
             Fore::Yellow.as_str()
         );
 
-        let all_candles: Vec<CandleWithTimestamp> = self
-            .client
-            .fetch_ohlcv_with_timestamp(
-                &self.symbol,
-                &self.config.exchange.timeframes.main_timeframe,
-                1000,
-            )
-            .await?;
+        let all_candles: Vec<CandleWithTimestamp> = self.fetch_candles(Some(1000)).await?;
 
-        let total = (all_candles.len() - 1 - OHLCV_FETCH_LEN) as u64;
+        if all_candles.len() <= self.warmup + 1 {
+            return Err(CycleError::AnyhowError(anyhow!(
+                "not enough candles for backtest: {} fetched, warm-up requires more than {}",
+                all_candles.len(),
+                self.warmup
+            )));
+        }
+
+        let total = (all_candles.len() - 1 - self.warmup) as u64;
 
         let pb = ProgressBar::new(total);
         pb.set_style(
@@ -158,33 +232,21 @@ impl LoaderCycle {
 
         let mut phase = CyclePhase::Warmup;
 
-        for i in OHLCV_FETCH_LEN..all_candles.len() - 1 {
-            let window = &all_candles[i - OHLCV_FETCH_LEN..i];
-            let current_close = all_candles[i - 2].close;
+        for i in self.warmup..all_candles.len() - 1 {
+            let start = i.saturating_sub(self.warmup);
+            let window = all_candles[start..i].to_vec();
 
-            let candles = DataMap::from_slice(
-                Some(&self.symbol),
-                &self.config.exchange.timeframes.main_timeframe,
-                window,
-            );
+            let processed = self.process_slice(window).await?;
+            let (features, targets) = split_declared(processed, &self.targets);
 
             if let CyclePhase::Active = phase {
-                let ohlcv = window[..OHLCV_LEN]
-                    .iter()
-                    .map(|candle| candle.to_candle())
-                    .collect::<Vec<Candle>>();
-                let last_candles = self.last_candles.clone().unwrap();
-                let targets = DataMap::new(
-                    Some(self.get_symbol().to_string()),
-                    collect_targets(ohlcv.as_slice().try_into().unwrap()),
-                );
-
-                self.save_data(last_candles + targets, &self.pool).await?;
+                if let Some(last_candles) = self.last_candles.clone() {
+                    self.save_data(last_candles + targets, &self.pool).await?;
+                }
             }
 
             phase = CyclePhase::Active;
-            self.last_candles = Some(candles);
-            self.last_close = Some(current_close);
+            self.last_candles = Some(features);
             pb.inc(1);
         }
 
@@ -200,7 +262,9 @@ impl LoaderCycle {
 
     // --- Methods ---
     async fn save_data(&self, data: DataMap, pool: &PgPool) -> Result<()> {
-        if data.contains(&self.config.runtime.prediction_target) && self.config.runtime.with_saves {
+        let saves_enabled = self.config.runtime.with_saves || self.force_saves;
+
+        if data.contains(&self.config.runtime.prediction_target) && saves_enabled {
             SQLStandart::insert_row(pool, data).await?;
             Ok(())
         } else {

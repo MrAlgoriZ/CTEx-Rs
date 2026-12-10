@@ -1,0 +1,20 @@
+# CCXT_Plugin configuration.
+# Read by the plugin itself at initialization; changes apply on restart
+# without recompiling anything.
+
+# Exchange identifier understood by the ccxt service (e.g. binance).
+main_exchange: binance
+
+# Addresses of ccxt service instances, tried by workload priority.
+servers:
+  - 127.0.0.1:3737
+
+# Candle count used when a request does not specify one. Keep it above the
+# largest candle window required by any enabled processing plugin.
+default_limit: 100
+
+# Upper bound accepted for explicit requests (backtests, data loading).
+max_limit: 5000
+
+# Per-request HTTP timeout in seconds.
+request_timeout_secs: 30

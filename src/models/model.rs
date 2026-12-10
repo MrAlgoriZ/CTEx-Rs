@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::data::data_interfaces::DataMap;
-use crate::data::process::data_collection::TARGET_COLUMNS;
 use crate::data::requests::database::standart::{SQLStandart, is_derived_field};
 use crate::engine::actors::prediction::PredictionsCommand;
 use crate::engine::utils::colors::Fore;
@@ -575,13 +574,16 @@ pub fn init_ensemble_model(
 /// Builds any configured model structure.
 ///
 /// Base features are discovered from the database schema at runtime, so new
-/// dataset fields are picked up without code changes. Target and derived
-/// prediction/confidence fields are excluded from the base feature set because
-/// they are produced by the layers themselves.
+/// dataset fields — including every field declared by installed plugins — are
+/// picked up without code changes. `excluded_targets` (model-configured
+/// targets plus plugin-declared targets) and derived prediction/confidence
+/// fields never enter the base feature set because they are produced by the
+/// layers themselves.
 pub async fn create_model(
     params: ModelParams,
     prediction_tx: Option<mpsc::Sender<PredictionsCommand>>,
     pool: PgPool,
+    excluded_targets: &[String],
 ) -> Result<Box<dyn Model + Send + Sync>> {
     let targets = params.targets();
     let dataset_columns = SQLStandart::dataset_columns(&pool)
@@ -592,8 +594,8 @@ pub async fn create_model(
         .into_iter()
         .filter(|column| column != "id" && column != "symbol")
         .filter(|column| !targets.contains(column))
+        .filter(|column| !excluded_targets.contains(column))
         .filter(|column| !is_derived_field(column))
-        .filter(|column| !TARGET_COLUMNS.contains(&column.as_str()))
         .collect::<Vec<_>>();
 
     let model: Box<dyn Model + Send + Sync> = match params {

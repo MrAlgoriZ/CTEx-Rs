@@ -1,4 +1,3 @@
-use crate::data::process::data_collection::{OHLCV_LEN, collect_features};
 use crate::data::requests::database::standart::{
     SQLStandart, get_confidence_name, get_prediction_name, is_derived_field,
 };
@@ -8,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Add;
 
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 pub struct Candle {
     pub open: f64,
     pub high: f64,
@@ -24,18 +24,6 @@ pub struct CandleWithTimestamp {
     pub low: f64,
     pub close: f64,
     pub volume: f64,
-}
-
-impl CandleWithTimestamp {
-    pub fn to_candle(self) -> Candle {
-        Candle {
-            open: self.open,
-            high: self.high,
-            low: self.low,
-            close: self.close,
-            volume: self.volume,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -110,6 +98,21 @@ impl DataMap {
         self.select(targets)
     }
 
+    /// Keeps every field except the given ones.
+    pub fn without_keys(&self, excluded: &[String]) -> DataMap {
+        let data = self
+            .data
+            .iter()
+            .filter(|(key, _)| !excluded.iter().any(|field| field == *key))
+            .map(|(key, value)| (key.clone(), *value))
+            .collect();
+
+        DataMap {
+            symbol: self.symbol.clone(),
+            data,
+        }
+    }
+
     /// Keeps only prediction and confidence fields produced by model layers.
     pub fn prediction_features(&self) -> DataMap {
         let data = self
@@ -125,46 +128,40 @@ impl DataMap {
         }
     }
 
-    pub fn init(symbol: Option<&str>, ohlcv: Vec<Candle>, timeframe: &str) -> Self {
-        let ohlcv_wrapped = ohlcv[..OHLCV_LEN].try_into().unwrap();
-        let timeframe = Timeframe::from_str(timeframe).unwrap().seconds().unwrap();
-        let (hour_sin, hour_cos, minute_sin, minute_cos) = TimeRequest::new().get_time().to_tuple();
+    /// The raw core collects only time-based features: the timeframe length
+    /// in seconds and the circular encoding of hour/minute. Everything else
+    /// is produced by plugins through their declared fields.
+    pub fn core_base(symbol: Option<&str>, timeframe: &str, time: CircleTime) -> Self {
+        let timeframe_seconds = Timeframe::from_str(timeframe)
+            .and_then(|timeframe| timeframe.seconds())
+            .expect("Invalid timeframe in config!");
+        let (hour_sin, hour_cos, minute_sin, minute_cos) = time.to_tuple();
 
-        let mut features = collect_features(ohlcv_wrapped);
-
-        features.insert("timeframe".to_string(), timeframe);
-        features.insert("hour_sin".to_string(), hour_sin);
-        features.insert("hour_cos".to_string(), hour_cos);
-        features.insert("minute_sin".to_string(), minute_sin);
-        features.insert("minute_cos".to_string(), minute_cos);
+        let mut data = BTreeMap::new();
+        data.insert("timeframe".to_string(), timeframe_seconds);
+        data.insert("hour_sin".to_string(), hour_sin);
+        data.insert("hour_cos".to_string(), hour_cos);
+        data.insert("minute_sin".to_string(), minute_sin);
+        data.insert("minute_cos".to_string(), minute_cos);
 
         DataMap {
             symbol: symbol.map(|s| s.to_string()),
-            data: features,
+            data,
         }
     }
 
-    pub fn with_time(mut self, time: CircleTime) -> Self {
-        let (hour_sin, hour_cos, minute_sin, minute_cos) = time.to_tuple();
-
-        self.insert("hour_sin".to_string(), hour_sin);
-        self.insert("hour_cos".to_string(), hour_cos);
-        self.insert("minute_sin".to_string(), minute_sin);
-        self.insert("minute_cos".to_string(), minute_cos);
-
-        self
-    }
-
-    pub fn from_slice(
+    /// Builds the core time base from the timestamp of the newest candle.
+    pub fn core_base_from_timestamp(
         symbol: Option<&str>,
         timeframe: &str,
-        candles: &[CandleWithTimestamp],
+        timestamp: Option<u64>,
     ) -> Self {
-        let ohlcv: Vec<Candle> = candles.iter().map(|candle| candle.to_candle()).collect();
-        let time =
-            TimeRequest::from_timestamp(candles[(candles.len() - 1) - 1].timestamp).get_time();
+        let time = match timestamp {
+            Some(timestamp) => TimeRequest::from_timestamp(timestamp).get_time(),
+            None => TimeRequest::new().get_time(),
+        };
 
-        Self::init(symbol, ohlcv, timeframe).with_time(time)
+        Self::core_base(symbol, timeframe, time)
     }
 
     pub fn generate_accuracy(targets: &[String]) -> Self {

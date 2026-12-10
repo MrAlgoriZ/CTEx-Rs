@@ -1,4 +1,4 @@
-use crate::data::data_interfaces::Candle;
+use super::Candle;
 
 pub fn corr(x: &[f64], y: &[f64]) -> f64 {
     let n = x.len();

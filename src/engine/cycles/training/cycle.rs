@@ -5,10 +5,9 @@ use sqlx::PgPool;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::data::data_interfaces::{Candle, DataMap};
-use crate::data::process::data_collection::{OHLCV_FETCH_LEN, OHLCV_LEN, collect_targets};
-use crate::data::requests::ccxt::client::CCXTClient;
+use crate::data::data_interfaces::{Candle, CandleWithTimestamp, DataMap};
 use crate::data::requests::database::standart::SQLStandart;
+use crate::engine::actors::plugin::{PluginCommand, split_declared};
 use crate::engine::actors::chain::ChainCommand;
 use crate::engine::actors::counter::CounterCommand;
 use crate::engine::actors::model::ModelCommand;
@@ -24,14 +23,18 @@ use crate::engine::utils::config::config_types::Config;
 use crate::engine::utils::config::load_config::config;
 use crate::engine::utils::config::load_env::load_env;
 
+/// Prediction + online-accuracy cycle. Feature/target knowledge comes entirely
+/// from enabled plugins through the unified plugin interface.
 pub struct TrainingCycle {
     pub symbol: String,
     last_candles: Option<DataMap>,
     last_predictions: Option<DataMap>,
     print_symbol: String,
-    client: CCXTClient,
+    plugin_tx: mpsc::Sender<PluginCommand>,
     config: &'static Config,
     pool: PgPool,
+    targets: Vec<String>,
+    warmup: usize,
 }
 
 impl CycleGetters for TrainingCycle {
@@ -61,23 +64,107 @@ impl Cycle for TrainingCycle {}
 impl CycleWithModel for TrainingCycle {}
 
 impl TrainingCycle {
-    fn new(symbol: String, client: CCXTClient, pool: PgPool, config: &'static Config) -> Self {
+    fn new(
+        symbol: String,
+        plugin_tx: mpsc::Sender<PluginCommand>,
+        pool: PgPool,
+        config: &'static Config,
+    ) -> Self {
         TrainingCycle {
             print_symbol: format!("{}{}:", Fore::Blue.as_str(), symbol),
             symbol,
             last_candles: None,
             last_predictions: None,
             config,
-            client,
+            plugin_tx,
             pool,
+            targets: Vec::new(),
+            warmup: 0,
         }
     }
 
-    pub async fn init(symbol: String, client: CCXTClient) -> Result<Self> {
+    pub async fn init(symbol: String, plugin_tx: mpsc::Sender<PluginCommand>) -> Result<Self> {
         let pool = PgPool::connect(&load_env().database_url).await?;
         let config = config();
-        Ok(Self::new(symbol, client, pool, config))
+
+        let overview = crate::engine::actors::plugin::plugin_overview(&plugin_tx).await?;
+
+        Ok(Self {
+            targets: overview.declared_targets,
+            warmup: overview.warmup_window,
+            ..Self::new(symbol, plugin_tx, pool, config)
+        })
     }
+
+    // --- Plugin communication ------------------------------------------------
+
+    async fn command_result<T>(
+        &self,
+        send: impl FnOnce(oneshot::Sender<Result<T>>) -> PluginCommand,
+    ) -> Result<T, CycleError> {
+        let (tx, rx) = oneshot::channel();
+        self.plugin_tx
+            .send(send(tx))
+            .await
+            .map_err(|e| CycleError::AnyhowError(anyhow!(e)))?;
+
+        rx.await
+            .map_err(|e| CycleError::AnyhowError(anyhow!(e)))?
+            .map_err(CycleError::AnyhowError)
+    }
+
+    async fn collect_latest(&self) -> Result<DataMap, CycleError> {
+        let timeframe = self.config.exchange.timeframes.main_timeframe.clone();
+        let symbol = self.symbol.clone();
+
+        self.command_result(move |respond_to| PluginCommand::CollectLatest {
+            symbol,
+            timeframe,
+            respond_to,
+        })
+        .await
+    }
+
+    async fn process_slice(&self, candles: Vec<CandleWithTimestamp>) -> Result<DataMap, CycleError> {
+        let timeframe = self.config.exchange.timeframes.main_timeframe.clone();
+        let symbol = self.symbol.clone();
+
+        self.command_result(move |respond_to| PluginCommand::ProcessSlice {
+            symbol,
+            timeframe,
+            candles,
+            respond_to,
+        })
+        .await
+    }
+
+    async fn fetch_candles(&self, limit: Option<usize>) -> Result<Vec<CandleWithTimestamp>, CycleError> {
+        let timeframe = self.config.exchange.timeframes.main_timeframe.clone();
+        let symbol = self.symbol.clone();
+
+        self.command_result(move |respond_to| PluginCommand::FetchCandles {
+            symbol,
+            timeframe,
+            limit,
+            respond_to,
+        })
+        .await
+    }
+
+    async fn check_symbol(&self) -> Result<bool, CycleError> {
+        let symbol = self.symbol.clone();
+
+        match self
+            .command_result(move |respond_to| PluginCommand::CheckSymbol { symbol, respond_to })
+            .await
+        {
+            Ok(()) => Ok(true),
+            Err(CycleError::AnyhowError(_)) => Ok(false),
+            Err(other) => Err(other),
+        }
+    }
+
+    // --- Cycles ----------------------------------------------------------------
 
     pub async fn run(
         mut self,
@@ -85,7 +172,7 @@ impl TrainingCycle {
         model_tx: &mpsc::Sender<ModelCommand>,
         chain_tx: Option<&mpsc::Sender<ChainCommand>>,
     ) -> Result<(), CycleError> {
-        if self.client.test_symbol(&self.symbol).await.is_err() {
+        if !self.check_symbol().await? {
             return Err(CycleError::SymbolDoesNotExist);
         }
 
@@ -95,20 +182,10 @@ impl TrainingCycle {
         loop {
             self.wait_for_next_interval().await?;
 
-            let (candles, ohlcv) = self
-                .client
-                .collect_all(
-                    &self.symbol,
-                    &self.config.exchange.timeframes.main_timeframe,
-                )
-                .await?;
+            let collected = self.collect_latest().await?;
+            let (features, targets) = split_declared(collected, &self.targets);
 
             if let CyclePhase::Active = phase {
-                let targets = DataMap::new(
-                    Some(self.get_symbol().to_string()),
-                    collect_targets(ohlcv[..OHLCV_LEN].try_into().unwrap()),
-                );
-
                 let target = targets
                     .get(&self.config.runtime.prediction_target)
                     .ok_or_else(|| anyhow!("Prediction target is missing in collected data"))?;
@@ -149,29 +226,40 @@ impl TrainingCycle {
                         .await?;
 
                     if let Some(ctx) = chain_tx {
-                        let (tx, rx) = oneshot::channel();
-                        let _ = ctx
-                            .send(ChainCommand::AddBlock {
-                                symbol: self.get_symbol().to_string(),
-                                block: Block::new(
-                                    self.last_predictions.clone().unwrap().to_hashmap(),
-                                    targets.clone().to_hashmap(),
-                                    *ohlcv.last().unwrap(),
-                                ),
-                                respond_to: tx,
-                            })
-                            .await;
-                        let _ = rx.await;
+                        let recent = self.fetch_candles(Some(self.warmup.max(1))).await?;
+                        if let Some(last) = recent.last() {
+                            let block = Block::new(
+                                self.last_predictions.clone().unwrap().to_hashmap(),
+                                targets.clone().to_hashmap(),
+                                Candle {
+                                    open: last.open,
+                                    high: last.high,
+                                    low: last.low,
+                                    close: last.close,
+                                    volume: last.volume,
+                                },
+                            );
+
+                            let (tx, rx) = oneshot::channel();
+                            let _ = ctx
+                                .send(ChainCommand::AddBlock {
+                                    symbol: self.get_symbol().to_string(),
+                                    block,
+                                    respond_to: tx,
+                                })
+                                .await;
+                            let _ = rx.await;
+                        }
                     }
                 }
             }
 
-            let candles_to_pred = candles.clone();
+            let candles_to_pred = features.clone();
             prediction = Some(self.predict(candles_to_pred, model_tx).await.unwrap());
 
             phase = CyclePhase::Active;
             self.log_prediction(prediction.unwrap());
-            self.last_candles = Some(candles);
+            self.last_candles = Some(features);
 
             if self.config.prints.cycle.accuracy {
                 self.print_accuracy(counter_tx).await;
@@ -184,7 +272,7 @@ impl TrainingCycle {
         model_tx: &mpsc::Sender<ModelCommand>,
         chain_tx: Option<&mpsc::Sender<ChainCommand>>,
     ) -> Result<(), CycleError> {
-        if self.client.test_symbol(&self.symbol).await.is_err() {
+        if !self.check_symbol().await? {
             return Err(CycleError::SymbolDoesNotExist);
         }
 
@@ -196,18 +284,19 @@ impl TrainingCycle {
 
         let mut prediction: Option<f64> = None;
 
-        let all_candles = self
-            .client
-            .fetch_ohlcv_with_timestamp(
-                &self.symbol,
-                &self.config.exchange.timeframes.main_timeframe,
-                1000,
-            )
-            .await?;
+        let all_candles = self.fetch_candles(Some(1000)).await?;
+
+        if all_candles.len() <= self.warmup + 1 {
+            return Err(CycleError::AnyhowError(anyhow!(
+                "not enough candles for backtest: {} fetched, warm-up requires more than {}",
+                all_candles.len(),
+                self.warmup
+            )));
+        }
 
         let mut phase = CyclePhase::Warmup;
 
-        let total = all_candles.len() - 1 - OHLCV_FETCH_LEN;
+        let total = all_candles.len() - 1 - self.warmup;
 
         let mut counter: SymbolCounters<f64> = SymbolCounters::new(total);
 
@@ -220,26 +309,14 @@ impl TrainingCycle {
             .progress_chars("> "),
         );
 
-        for i in OHLCV_FETCH_LEN..all_candles.len() - 1 {
-            let window = &all_candles[i - OHLCV_FETCH_LEN..i];
+        for i in self.warmup..all_candles.len() - 1 {
+            let start = i.saturating_sub(self.warmup);
+            let window = all_candles[start..i].to_vec();
 
-            let candles = DataMap::from_slice(
-                Some(&self.symbol),
-                &self.config.exchange.timeframes.main_timeframe,
-                window,
-            );
+            let processed = self.process_slice(window.clone()).await?;
+            let (features, targets) = split_declared(processed, &self.targets);
 
             if let CyclePhase::Active = phase {
-                let ohlcv = window[..OHLCV_LEN]
-                    .iter()
-                    .map(|candle| candle.to_candle())
-                    .collect::<Vec<Candle>>();
-
-                let targets = DataMap::new(
-                    Some(self.get_symbol().to_string()),
-                    collect_targets(ohlcv.clone()[..OHLCV_LEN].try_into().unwrap()),
-                );
-
                 let target = targets
                     .get(&self.config.runtime.prediction_target)
                     .ok_or_else(|| anyhow!("Prediction target is missing in collected data"))?;
@@ -247,8 +324,7 @@ impl TrainingCycle {
 
                 counter.push(percent);
 
-                if (percent > self.config.behaviour.success_percent)
-                    && self.config.runtime.with_training
+                if percent > self.config.behaviour.success_percent && self.config.runtime.with_training
                 {
                     let last_candles = self.last_candles.clone().unwrap();
 
@@ -295,15 +371,24 @@ impl TrainingCycle {
                 }
 
                 if let Some(ctx) = chain_tx {
+                    let last = window.last().expect("non-empty window");
+                    let block = Block::new(
+                        self.last_predictions.clone().unwrap().to_hashmap(),
+                        targets.clone().to_hashmap(),
+                        Candle {
+                            open: last.open,
+                            high: last.high,
+                            low: last.low,
+                            close: last.close,
+                            volume: last.volume,
+                        },
+                    );
+
                     let (tx, rx) = oneshot::channel();
                     let _ = ctx
                         .send(ChainCommand::AddBlock {
                             symbol: self.get_symbol().to_string(),
-                            block: Block::new(
-                                self.last_predictions.clone().unwrap().to_hashmap(),
-                                targets.clone().to_hashmap(),
-                                *ohlcv.last().unwrap(),
-                            ),
+                            block,
                             respond_to: tx,
                         })
                         .await;
@@ -311,12 +396,12 @@ impl TrainingCycle {
                 }
             }
 
-            let candles_to_pred = candles.clone();
+            let candles_to_pred = features.clone();
 
             prediction = Some(self.predict(candles_to_pred, model_tx).await?);
 
             phase = CyclePhase::Active;
-            self.last_candles = Some(candles);
+            self.last_candles = Some(features);
             pb.inc(1);
         }
 

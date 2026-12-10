@@ -21,3 +21,12 @@ async-trait = "0.1"
 log = "0.4"
 fern = "0.7"
 plotters = "0.3"
+libloading = "0.8"
+ctex-plugin-api = { path = "plugin_api" }
+
+[workspace]
+members = [
+    "plugin_api",
+    "plugins/ccxt_plugin",
+    "plugins/additional_plugin",
+]

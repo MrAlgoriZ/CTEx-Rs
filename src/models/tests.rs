@@ -15,7 +15,7 @@ async fn test_training() -> anyhow::Result<()> {
     // Model discovery (base features, layer standards) is fully driven by the
     // configuration and the database schema, so this test needs no knowledge of
     // concrete fields or layer counts.
-    let mut model = crate::models::model::create_model(params, None, pool).await?;
+    let mut model = crate::models::model::create_model(params, None, pool, &[]).await?;
     model.train().await?;
 
     Ok(())

@@ -70,7 +70,7 @@ symbols:
 main_exchange: binance
 ```
 
-The exchange identifier used as the data source.
+The exchange identifier used as the data source. Note: market-data requests are now performed by the CCXT plugin, which reads its own exchange/server settings from `plugins/CCXT_Plugin.yaml`. See [plugins.md](plugins.md).
 
 ---
 

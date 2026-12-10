@@ -10,6 +10,72 @@ pub struct Config {
     pub behaviour: BehaviourConfig,
     pub runtime: RuntimeConfig,
     pub exchange: ExchangeConfig,
+    pub plugins: PluginsConfig,
+}
+
+/// Core-side configuration of the dynamic plugin system (`config/plugins.yaml`).
+///
+/// The core never inspects plugin-specific YAML files or hard-codes plugin
+/// names/counts here: entries only control enablement and per-plugin field
+/// selection by the name reported by each plugin's own manifest.
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct PluginsConfig {
+    /// Directory scanned for compiled plugin libraries.
+    pub plugins_dir: String,
+    /// Minimum number of non-null rows required per mandatory column before
+    /// training is allowed to start.
+    pub min_train_rows: usize,
+    /// Per-plugin overrides keyed by the plugin manifest name.
+    pub plugins: std::collections::HashMap<String, PluginEntryConfig>,
+}
+
+impl Default for PluginsConfig {
+    fn default() -> Self {
+        Self {
+            plugins_dir: "plugins".to_string(),
+            min_train_rows: 500,
+            plugins: std::collections::HashMap::new(),
+        }
+    }
+}
+
+/// Enablement and field selection for a single discovered plugin.
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct PluginEntryConfig {
+    /// Disabled plugins are skipped entirely (including their dependencies).
+    pub enabled: bool,
+    /// Fields consumed from this plugin. Empty means "all provided fields".
+    pub fields: Vec<String>,
+}
+
+impl Default for PluginEntryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            fields: Vec::new(),
+        }
+    }
+}
+
+impl PluginsConfig {
+    /// Whether a discovered plugin should be active. Plugins not mentioned in
+    /// the configuration are enabled by default.
+    pub fn is_enabled(&self, name: &str) -> bool {
+        self.plugins
+            .get(name)
+            .map(|entry| entry.enabled)
+            .unwrap_or(true)
+    }
+
+    /// Selected fields for a plugin; empty means everything it provides.
+    pub fn selected_fields(&self, name: &str) -> Vec<String> {
+        self.plugins
+            .get(name)
+            .map(|entry| entry.fields.clone())
+            .unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -204,6 +270,7 @@ impl Default for Config {
                     background_timeframe: "1m".to_string(),
                 },
             },
+            plugins: PluginsConfig::default(),
         }
     }
 }

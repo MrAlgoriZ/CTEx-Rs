@@ -1,10 +1,10 @@
 use crate::engine::utils::config::config_types::{
-    BackendConfig, BehaviourConfig, Config, ExchangeConfig, ModelConfig, PrintsConfig,
-    RuntimeConfig,
+    BackendConfig, BehaviourConfig, Config, ExchangeConfig, ModelConfig, PluginsConfig,
+    PrintsConfig, RuntimeConfig,
 };
 use crate::{
     BACKEND_CONFIG_PATH, BEHAVIOUR_CONFIG_PATH, EXCHANGE_CONFIG_PATH, MODEL_CONFIG_PATH,
-    PRINTS_CONFIG_PATH, RUNTIME_CONFIG_PATH,
+    PLUGINS_CONFIG_PATH, PRINTS_CONFIG_PATH, RUNTIME_CONFIG_PATH,
 };
 
 use anyhow::{Result, anyhow};
@@ -24,6 +24,7 @@ struct ConfigBuilder {
     behaviour: Option<BehaviourConfig>,
     runtime: Option<RuntimeConfig>,
     exchange: Option<ExchangeConfig>,
+    plugins: Option<PluginsConfig>,
 }
 
 impl ConfigBuilder {
@@ -35,6 +36,7 @@ impl ConfigBuilder {
             behaviour: None,
             runtime: None,
             exchange: None,
+            plugins: None,
         }
     }
 
@@ -68,6 +70,11 @@ impl ConfigBuilder {
         self
     }
 
+    fn plugins(mut self, plugins: PluginsConfig) -> Self {
+        self.plugins = Some(plugins);
+        self
+    }
+
     fn build(self) -> Result<Config> {
         let model = self.model.ok_or(anyhow!("ModelConfig is required"))?;
         let backend = self.backend.ok_or(anyhow!("BackendConfig is required"))?;
@@ -77,6 +84,7 @@ impl ConfigBuilder {
             .ok_or(anyhow!("BehaviourConfig is required"))?;
         let runtime = self.runtime.ok_or(anyhow!("RuntimeConfig is required"))?;
         let exchange = self.exchange.ok_or(anyhow!("ExchangeConfig is required"))?;
+        let plugins = self.plugins.unwrap_or_default();
 
         Ok(Config {
             model,
@@ -85,6 +93,7 @@ impl ConfigBuilder {
             behaviour,
             runtime,
             exchange,
+            plugins,
         })
     }
 }
@@ -136,11 +145,23 @@ fn load_config_inner() -> Result<Config> {
     let runtime_config: RuntimeConfig =
         serde_yaml::from_reader(runtime_reader).expect("Cannot parse YAML");
 
+    // The plugin configuration is optional on disk: a missing or empty file
+    // simply means every discovered plugin stays enabled with all fields.
+    let plugins_config = if PLUGINS_CONFIG_PATH.exists() {
+        let plugins_config_file =
+            File::open::<&OsStr>(PLUGINS_CONFIG_PATH.as_ref()).expect("Cannot open config file");
+        let plugins_reader = BufReader::new(plugins_config_file);
+        serde_yaml::from_reader(plugins_reader).expect("Cannot parse plugins YAML")
+    } else {
+        PluginsConfig::default()
+    };
+
     ConfigBuilder::new()
         .backend(backend_config)
         .behaviour(behaviour_config)
         .exchange(exchange_config)
         .model(model_config)
+        .plugins(plugins_config)
         .prints(prints_config)
         .runtime(runtime_config)
         .build()
@@ -155,6 +176,7 @@ pub fn ensure_config_exists(paths: Vec<&Path>) {
             let exchange_config_path = &*EXCHANGE_CONFIG_PATH;
             let prints_config_path = &*PRINTS_CONFIG_PATH;
             let runtime_config_path = &*RUNTIME_CONFIG_PATH;
+            let plugins_config_path = &*PLUGINS_CONFIG_PATH;
 
             let yaml = match path {
                 p if p == model_config_path => {
@@ -184,6 +206,11 @@ pub fn ensure_config_exists(paths: Vec<&Path>) {
                     let cfg = RuntimeConfig::default();
                     serde_yaml::to_string(&cfg)
                         .expect("Default runtime config serialization failed")
+                }
+                p if p == plugins_config_path => {
+                    let cfg = PluginsConfig::default();
+                    serde_yaml::to_string(&cfg)
+                        .expect("Default plugins config serialization failed")
                 }
                 _ => {
                     let cfg = Config::default();

@@ -1,0 +1,29 @@
+# Dynamic plugin system configuration.
+#
+# The core discovers every compiled plugin library in `plugins_dir`, reads its
+# metadata directly from the library's exported manifest (never from
+# plugin-specific files) and registers all declared fields in the database.
+#
+# Entries below are optional: any plugin not mentioned here stays enabled with
+# all of its provided fields. Keys are plugin manifest names, so new plugins
+# work without touching this file or the core.
+
+# Directory scanned for *.dll / *.so / *.dylib plugin libraries.
+plugins_dir: plugins
+
+# Minimum number of non-null rows required per mandatory column before model
+# training starts. Insufficient data triggers the automatic loader cycle.
+min_train_rows: 500
+
+# Per-plugin control. Examples:
+#
+# plugins:
+#   CCXT_Plugin:
+#     enabled: true            # false disables the plugin entirely
+#     fields: []               # empty = consume all provided fields
+#   Additional_Plugin:
+#     enabled: true
+#     fields:                  # restrict which of its fields are processed
+#       - return_1
+#       - future_return
+plugins: {}
