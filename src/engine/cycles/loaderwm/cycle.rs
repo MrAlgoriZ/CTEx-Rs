@@ -1,5 +1,4 @@
 use anyhow::{Result, anyhow};
-use indicatif::{ProgressBar, ProgressStyle};
 use log::{debug, info, warn};
 use sqlx::PgPool;
 use std::time::Duration;
@@ -21,6 +20,7 @@ use crate::engine::state::counters::SymbolCounters;
 use crate::engine::utils::config::config_types::Config;
 use crate::engine::utils::config::load_config::config;
 use crate::engine::utils::config::load_env::load_env;
+use crate::engine::utils::progress::{ProgressGuard, milestone_crossed};
 
 /// Loader-with-model cycle: loads dataset rows while tracking prediction
 /// accuracy against the live model. Feature/target knowledge comes entirely
@@ -302,6 +302,11 @@ impl LoaderWMCycle {
         info!("{} Backtest has started!", self.print_symbol);
 
         let all_candles = self.fetch_candles(Some(1000)).await?;
+        info!(
+            "{} Fetched {} candles from the exchange",
+            self.print_symbol,
+            all_candles.len()
+        );
 
         if all_candles.len() <= self.warmup + 1 {
             return Err(CycleError::AnyhowError(anyhow!(
@@ -315,14 +320,21 @@ impl LoaderWMCycle {
 
         let mut counter: SymbolCounters<f64> = SymbolCounters::new(total);
 
-        let pb = ProgressBar::new(total as u64);
-        pb.set_style(
-            ProgressStyle::with_template(
-                "[{elapsed_precise}] {spinner:.green} [{bar:40.cyan/blue}] {pos}/{len} ({percent}%) ETA {eta_precise}"
-            )
-            .unwrap()
-            .progress_chars("> "),
+        let saves_enabled = self.config.runtime.with_saves || self.force_saves;
+        info!(
+            "{} Processing {} rows (warm-up: {} candles){}",
+            self.print_symbol,
+            total,
+            self.warmup,
+            if saves_enabled { "" } else { "; saves are disabled, rows will not be written" }
         );
+
+        // Shared across all concurrent cycles so bars never overwrite each
+        // other; the guard clears the bar even when an error aborts the loop.
+        let progress = ProgressGuard::new(total as u64, self.symbol.clone());
+        let mut last_milestone = 0u64;
+        let mut processed_rows = 0usize;
+        let mut saved_rows = 0usize;
 
         for i in self.warmup..all_candles.len() - 1 {
             let start = i.saturating_sub(self.warmup);
@@ -373,8 +385,9 @@ impl LoaderWMCycle {
                 };
 
                 // Inline copy of handle_mistake method
-                if self.config.runtime.with_saves || self.force_saves {
+                if saves_enabled {
                     SQLStandart::insert_row(&self.pool, summary_data).await?;
+                    saved_rows += 1;
                 }
 
                 if self.config.runtime.with_training && let Some(mtx) = model_tx {
@@ -429,13 +442,27 @@ impl LoaderWMCycle {
 
             phase = CyclePhase::Active;
             self.last_candles = Some(features);
-            pb.inc(1);
+            processed_rows += 1;
+            progress.bar().inc(1);
+
+            if milestone_crossed(progress.position(), total as u64, &mut last_milestone) {
+                info!(
+                    "{} Progress: {}/{} rows ({}%), saved: {}",
+                    self.print_symbol,
+                    progress.position(),
+                    total,
+                    progress.position() * 100 / total as u64,
+                    saved_rows
+                );
+            }
         }
 
-        pb.finish_with_message(format!(
-            "{} Backtest has finished!",
-            self.print_symbol
-        ));
+        progress.finish();
+
+        info!(
+            "{} Backtest has finished! Processed {} rows, saved {}",
+            self.print_symbol, processed_rows, saved_rows
+        );
 
         if let Some(ctx) = chain_tx {
             let (tx, rx) = oneshot::channel();

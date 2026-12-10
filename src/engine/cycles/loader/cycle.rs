@@ -1,5 +1,4 @@
 use anyhow::{Result, anyhow};
-use indicatif::{ProgressBar, ProgressStyle};
 use log::{debug, info, warn};
 use sqlx::PgPool;
 use tokio::sync::{mpsc, oneshot};
@@ -13,6 +12,7 @@ use crate::engine::cycles::traits::{Cycle, CycleGetters};
 use crate::engine::utils::config::config_types::Config;
 use crate::engine::utils::config::load_config::config;
 use crate::engine::utils::config::load_env::load_env;
+use crate::engine::utils::progress::{ProgressGuard, milestone_crossed};
 
 /// Loads dataset rows into the database.
 ///
@@ -210,6 +210,11 @@ impl LoaderCycle {
         info!("{} Backtest has started!", self.print_symbol);
 
         let all_candles: Vec<CandleWithTimestamp> = self.fetch_candles(Some(1000)).await?;
+        info!(
+            "{} Fetched {} candles from the exchange",
+            self.print_symbol,
+            all_candles.len()
+        );
 
         if all_candles.len() <= self.warmup + 1 {
             return Err(CycleError::AnyhowError(anyhow!(
@@ -220,15 +225,22 @@ impl LoaderCycle {
         }
 
         let total = (all_candles.len() - 1 - self.warmup) as u64;
+        let saves_enabled = self.config.runtime.with_saves || self.force_saves;
 
-        let pb = ProgressBar::new(total);
-        pb.set_style(
-            ProgressStyle::with_template(
-                "[{elapsed_precise}] {spinner:.green} [{bar:40.cyan/blue}] {pos}/{len} ({percent}%) ETA {eta_precise}"
-            )
-            .unwrap()
-            .progress_chars("> "),
+        info!(
+            "{} Processing {} rows (warm-up: {} candles){}",
+            self.print_symbol,
+            total,
+            self.warmup,
+            if saves_enabled { "" } else { "; saves are disabled, rows will not be written" }
         );
+
+        // Shared across all concurrent cycles so bars never overwrite each
+        // other; the guard clears the bar even when an error aborts the loop.
+        let progress = ProgressGuard::new(total, self.symbol.clone());
+        let mut last_milestone = 0u64;
+        let mut processed_rows = 0usize;
+        let mut saved_rows = 0usize;
 
         let mut phase = CyclePhase::Warmup;
 
@@ -242,18 +254,33 @@ impl LoaderCycle {
             if let CyclePhase::Active = phase {
                 if let Some(last_candles) = self.last_candles.clone() {
                     self.save_data(last_candles + targets, &self.pool).await?;
+                    saved_rows += 1;
                 }
             }
 
             phase = CyclePhase::Active;
             self.last_candles = Some(features);
-            pb.inc(1);
+            processed_rows += 1;
+            progress.bar().inc(1);
+
+            if milestone_crossed(progress.position(), total, &mut last_milestone) {
+                info!(
+                    "{} Progress: {}/{} rows ({}%), saved: {}",
+                    self.print_symbol,
+                    progress.position(),
+                    total,
+                    progress.position() * 100 / total,
+                    saved_rows
+                );
+            }
         }
 
-        pb.finish_with_message(format!(
-            "{} Backtest has finished!",
-            self.print_symbol
-        ));
+        progress.finish();
+
+        info!(
+            "{} Backtest has finished! Processed {} rows, saved {}",
+            self.print_symbol, processed_rows, saved_rows
+        );
 
         Ok(())
     }

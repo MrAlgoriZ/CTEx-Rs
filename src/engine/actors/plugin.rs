@@ -743,7 +743,7 @@ async fn fetch_candles(
     )
     .context("malformed candles payload")?;
 
-    Ok(candles
+    let candles = candles
         .into_iter()
         .map(|candle| CandleWithTimestamp {
             timestamp: candle.timestamp.unwrap_or(0),
@@ -753,7 +753,14 @@ async fn fetch_candles(
             close: candle.close,
             volume: candle.volume,
         })
-        .collect())
+        .collect::<Vec<_>>();
+
+    debug!(
+        "Fetched {} candles for {symbol} ({timeframe}) from plugin '{name}'",
+        candles.len()
+    );
+
+    Ok(candles)
 }
 
 async fn check_symbol(state: &Arc<std::sync::Mutex<PluginState>>, symbol: &str) -> Result<()> {
@@ -767,6 +774,8 @@ async fn check_symbol(state: &Arc<std::sync::Mutex<PluginState>>, symbol: &str) 
     tokio::task::spawn_blocking(move || library_call(&library, request))
         .await
         .context("check_symbol task panicked")??;
+
+    debug!("Symbol '{symbol}' verified through the request plugin");
 
     Ok(())
 }
