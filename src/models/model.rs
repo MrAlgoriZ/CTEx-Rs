@@ -9,13 +9,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::data::data_interfaces::DataMap;
-use crate::data::requests::database::standart::SQLStandart;
+use crate::data::process::data_collection::TARGET_COLUMNS;
+use crate::data::requests::database::standart::{SQLStandart, is_derived_field};
 use crate::engine::actors::prediction::PredictionsCommand;
 use crate::engine::utils::colors::Fore;
 use crate::engine::utils::config::config_types::{Config, MetricType};
 use crate::models::SingleModelParams;
 use crate::models::ensemble::Ensemble;
 use crate::models::metrics::*;
+use crate::models::{LayerParams, ModelParams};
 
 pub trait ModelDependencies {
     fn get_name(&self) -> &str;
@@ -41,7 +43,11 @@ pub trait Model: ModelDependencies {
             return Err(anyhow!("No data provided"));
         }
 
-        let feature_len = data[0].get_only_features().iter().len();
+        let feature_columns = self.get_standart().features().to_vec();
+        if feature_columns.is_empty() {
+            return Err(anyhow!("SQLStandart has no feature columns"));
+        }
+        let feature_len = feature_columns.len();
         debug!("feature_len: {}", &feature_len);
 
         let symbols: Vec<&str> = data
@@ -77,18 +83,17 @@ pub trait Model: ModelDependencies {
         let mut skipped_nan_target = 0;
 
         for row in data.iter() {
-            let target = row.get(self.get_target_name()).copied().unwrap_or_default();
+            let target = row.get(self.get_target_name()).copied().unwrap_or(f64::NAN);
             // debug!("target: {} = {}", self.get_target_name(), &target);
             if target.is_nan() {
                 skipped_nan_target += 1;
                 continue;
             }
 
-            let has_nan_features = row
-                .get_only_features()
-                .values()
-                .into_iter()
-                .any(|&v| v.is_nan());
+            let has_nan_features = feature_columns.iter().any(|column| match row.get(column) {
+                Some(value) => value.is_nan(),
+                None => true,
+            });
 
             if has_nan_features {
                 skipped_nan_features += 1;
@@ -106,8 +111,10 @@ pub trait Model: ModelDependencies {
                 full_row[idx] = 1.0;
             }
 
-            for (i, val) in row.get_only_features().values().enumerate() {
-                full_row[n_symbols + i] = *val;
+            for (i, column) in feature_columns.iter().enumerate() {
+                full_row[n_symbols + i] = *row
+                    .get(column)
+                    .ok_or_else(|| anyhow!("Feature '{}' is missing", column))?;
             }
 
             x_rows.push(full_row);
@@ -315,12 +322,16 @@ pub trait Model: ModelDependencies {
 
     async fn predict(&self, data: DataMap) -> Result<DataMap> {
         let symbol_name = data.symbol.clone().ok_or(anyhow!("Symbol is None"))?;
-        let x = data
-            .to_standart(self.get_standart())
-            .get_only_features()
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
+        let x = self
+            .get_standart()
+            .features()
+            .iter()
+            .map(|column| {
+                data.get(column)
+                    .copied()
+                    .ok_or_else(|| anyhow!("Feature '{}' is missing in prediction data", column))
+            })
+            .collect::<Result<Vec<_>>>()?;
 
         let symbol_cols = self
             .get_symbol_columns()
@@ -555,42 +566,46 @@ pub fn init_single_model(
 pub fn init_ensemble_model(
     prediction_tx: Option<mpsc::Sender<PredictionsCommand>>,
     pool: PgPool,
-    future_volatility_model_params: SingleModelParams,
-    future_volume_return_model_params: SingleModelParams,
-    future_trend_strength_model_params: SingleModelParams,
-    future_range_model_params: SingleModelParams,
-    future_return_mean_model_params: SingleModelParams,
-    future_return_std_model_params: SingleModelParams,
-    future_return_skew_model_params: SingleModelParams,
-    future_return_kurt_model_params: SingleModelParams,
-    risk_score_model_params: SingleModelParams,
-    drawdown_probability_model_params: SingleModelParams,
-    tail_event_probability_model_params: SingleModelParams,
-    volatility_spike_probability_model_params: SingleModelParams,
-    liquidity_drop_probability_model_params: SingleModelParams,
-    future_return_model_params: SingleModelParams,
-    action_type_model_params: SingleModelParams,
-    position_size_model_params: SingleModelParams,
+    layers: Vec<LayerParams>,
+    base_columns: Vec<String>,
 ) -> Box<dyn Model + Send + Sync> {
-    let model = Ensemble::init(
-        prediction_tx,
-        pool,
-        future_volatility_model_params,
-        future_volume_return_model_params,
-        future_trend_strength_model_params,
-        future_range_model_params,
-        future_return_mean_model_params,
-        future_return_std_model_params,
-        future_return_skew_model_params,
-        future_return_kurt_model_params,
-        risk_score_model_params,
-        drawdown_probability_model_params,
-        tail_event_probability_model_params,
-        volatility_spike_probability_model_params,
-        liquidity_drop_probability_model_params,
-        future_return_model_params,
-        action_type_model_params,
-        position_size_model_params,
-    );
-    Box::new(model)
+    Box::new(Ensemble::init(prediction_tx, pool, layers, base_columns))
+}
+
+/// Builds any configured model structure.
+///
+/// Base features are discovered from the database schema at runtime, so new
+/// dataset fields are picked up without code changes. Target and derived
+/// prediction/confidence fields are excluded from the base feature set because
+/// they are produced by the layers themselves.
+pub async fn create_model(
+    params: ModelParams,
+    prediction_tx: Option<mpsc::Sender<PredictionsCommand>>,
+    pool: PgPool,
+) -> Result<Box<dyn Model + Send + Sync>> {
+    let targets = params.targets();
+    let dataset_columns = SQLStandart::dataset_columns(&pool)
+        .await
+        .map_err(|e| anyhow!("Failed to inspect dataset columns: {}", e))?;
+
+    let base_columns = dataset_columns
+        .into_iter()
+        .filter(|column| column != "id" && column != "symbol")
+        .filter(|column| !targets.contains(column))
+        .filter(|column| !is_derived_field(column))
+        .filter(|column| !TARGET_COLUMNS.contains(&column.as_str()))
+        .collect::<Vec<_>>();
+
+    let model: Box<dyn Model + Send + Sync> = match params {
+        ModelParams::Ensemble { layers } => {
+            init_ensemble_model(prediction_tx, pool, layers, base_columns)
+        }
+        ModelParams::Single { params } => {
+            let target = params.target_name().to_string();
+            let standart = SQLStandart::new(base_columns, vec![target]);
+            init_single_model(params, prediction_tx, standart, pool)
+        }
+    };
+
+    Ok(model)
 }

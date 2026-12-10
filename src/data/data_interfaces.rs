@@ -1,10 +1,6 @@
 use crate::data::process::data_collection::{OHLCV_LEN, collect_features};
 use crate::data::requests::database::standart::{
-    COLUMNS_FIRST_LAYER, COLUMNS_SECOND_LAYER, COLUMNS_THIRD_LAYER, SQLStandart,
-    TARGETS_SINGLE_MODEL,
-};
-use crate::data::requests::database::standart::{
-    TARGETS_FIRST_LAYER, TARGETS_SECOND_LAYER, TARGETS_THIRD_LAYER,
+    SQLStandart, get_confidence_name, get_prediction_name, is_derived_field,
 };
 use crate::data::requests::time::TimeRequest;
 
@@ -74,92 +70,58 @@ impl DataMap {
         Self { symbol, data }
     }
 
-    pub fn get_only_features(&self) -> BTreeMap<String, f64> {
-        let mut map = BTreeMap::new();
-        let targets = TARGETS_FIRST_LAYER
-            .iter()
-            .map(|s| s.to_string())
-            .chain(TARGETS_SECOND_LAYER.iter().map(|s| s.to_string()))
-            .chain(TARGETS_THIRD_LAYER.iter().map(|s| s.to_string()))
-            .collect::<Vec<_>>();
-
-        for (key, value) in self.data.iter() {
-            if !targets.contains(key) {
-                map.insert(key.to_string(), *value);
-            }
-        }
-
-        map
+    /// Returns `true` when the map contains `key`.
+    pub fn contains(&self, key: &str) -> bool {
+        self.data.contains_key(key)
     }
 
-    pub fn get_only_targets(&self) -> BTreeMap<String, f64> {
-        let mut map = BTreeMap::new();
-        let targets = TARGETS_FIRST_LAYER
-            .iter()
-            .map(|s| s.to_string())
-            .chain(TARGETS_SECOND_LAYER.iter().map(|s| s.to_string()))
-            .chain(TARGETS_THIRD_LAYER.iter().map(|s| s.to_string()))
-            .collect::<Vec<_>>();
-
-        for (key, value) in self.data.iter() {
-            if targets.contains(key) {
-                map.insert(key.to_string(), *value);
-            }
-        }
-
-        map
+    /// Returns `true` when at least one of `keys` exists in the map.
+    #[allow(dead_code)]
+    pub fn contains_any(&self, keys: &[String]) -> bool {
+        keys.iter().any(|key| self.data.contains_key(key))
     }
 
-    pub fn has_target(&self) -> bool {
-        let targets = TARGETS_FIRST_LAYER
-            .iter()
-            .map(|s| s.to_string())
-            .chain(TARGETS_SECOND_LAYER.iter().map(|s| s.to_string()))
-            .chain(TARGETS_THIRD_LAYER.iter().map(|s| s.to_string()))
-            .collect::<Vec<_>>();
-
-        for (key, _) in self.data.iter() {
-            if targets.contains(key) {
-                return true;
-            }
-        }
-
-        false
-    }
-
-    pub fn to_standart(&self, standart: &SQLStandart) -> DataMap {
+    /// Selects the given fields, preserving their order.
+    pub fn select(&self, columns: &[String]) -> DataMap {
         let mut map = BTreeMap::new();
-        let columns = {
-            let targets = match standart {
-                SQLStandart::FirstLayer => TARGETS_FIRST_LAYER,
-                SQLStandart::SecondLayer => TARGETS_SECOND_LAYER,
-                SQLStandart::ThirdLayer => TARGETS_THIRD_LAYER,
-                SQLStandart::SingleModel => TARGETS_SINGLE_MODEL,
-                SQLStandart::Dummy => &[],
-            };
-            let features = match standart {
-                SQLStandart::FirstLayer => COLUMNS_FIRST_LAYER,
-                SQLStandart::SecondLayer => COLUMNS_SECOND_LAYER,
-                SQLStandart::ThirdLayer => COLUMNS_THIRD_LAYER,
-                SQLStandart::SingleModel => COLUMNS_FIRST_LAYER,
-                SQLStandart::Dummy => &[],
-            };
-            targets
-                .iter()
-                .chain(features.iter())
-                .map(|s| s.to_string())
-                .collect::<Vec<_>>()
-        };
 
-        for (key, value) in self.data.iter() {
-            if columns.contains(key) {
-                map.insert(key.to_string(), *value);
+        for column in columns {
+            if let Some(value) = self.data.get(column) {
+                map.insert(column.clone(), *value);
             }
         }
 
         DataMap {
             symbol: self.symbol.clone(),
             data: map,
+        }
+    }
+
+    /// Brings the map into the common standard described by `standart`.
+    ///
+    /// No field name, position or count is assumed: the standard itself is
+    /// fully dynamic.
+    pub fn to_standart(&self, standart: &SQLStandart) -> DataMap {
+        self.select(&standart.columns())
+    }
+
+    /// Keeps only target fields explicitly requested by the caller.
+    pub fn only_targets(&self, targets: &[String]) -> DataMap {
+        self.select(targets)
+    }
+
+    /// Keeps only prediction and confidence fields produced by model layers.
+    pub fn prediction_features(&self) -> DataMap {
+        let data = self
+            .data
+            .iter()
+            .filter(|(key, _)| is_derived_field(key))
+            .map(|(key, value)| (key.clone(), *value))
+            .collect();
+
+        DataMap {
+            symbol: self.symbol.clone(),
+            data,
         }
     }
 
@@ -205,84 +167,25 @@ impl DataMap {
         Self::init(symbol, ohlcv, timeframe).with_time(time)
     }
 
-    pub fn generate_accuracy() -> Self {
+    pub fn generate_accuracy(targets: &[String]) -> Self {
         Self {
             symbol: None,
-            data: BTreeMap::from([
-                ("future_volatility_confidence".to_string(), 100.0),
-                ("future_volume_return_confidence".to_string(), 100.0),
-                ("future_trend_strength_confidence".to_string(), 100.0),
-                ("future_range_confidence".to_string(), 100.0),
-                ("future_return_mean_confidence".to_string(), 100.0),
-                ("future_return_std_confidence".to_string(), 100.0),
-                ("future_return_skewness_confidence".to_string(), 100.0),
-                ("future_return_kurtosis_confidence".to_string(), 100.0),
-                ("risk_score_confidence".to_string(), 100.0),
-                ("drawdown_probability_confidence".to_string(), 100.0),
-                ("tail_event_probability_confidence".to_string(), 100.0),
-                ("volatility_spike_probability_confidence".to_string(), 100.0),
-                ("liquidity_drop_probability_confidence".to_string(), 100.0),
-            ]),
+            data: targets
+                .iter()
+                .map(|target| (get_confidence_name(target), 100.0))
+                .collect(),
         }
     }
 
-    pub fn generate_predictions(targets: DataMap) -> Self {
+    pub fn generate_predictions(targets: &DataMap) -> Self {
         Self {
             symbol: None,
-            data: BTreeMap::from([
-                (
-                    "future_volatility_pred".to_string(),
-                    *targets.get("future_volatility").unwrap(),
-                ),
-                (
-                    "future_volume_return_pred".to_string(),
-                    *targets.get("future_volume_return").unwrap(),
-                ),
-                (
-                    "future_trend_strength_pred".to_string(),
-                    *targets.get("future_trend_strength").unwrap(),
-                ),
-                (
-                    "future_range_pred".to_string(),
-                    *targets.get("future_range").unwrap(),
-                ),
-                (
-                    "future_return_mean_pred".to_string(),
-                    *targets.get("future_return_mean").unwrap(),
-                ),
-                (
-                    "future_return_std_pred".to_string(),
-                    *targets.get("future_return_std").unwrap(),
-                ),
-                (
-                    "future_return_skewness_pred".to_string(),
-                    *targets.get("future_return_skewness").unwrap(),
-                ),
-                (
-                    "future_return_kurtosis_pred".to_string(),
-                    *targets.get("future_return_kurtosis").unwrap(),
-                ),
-                (
-                    "risk_score_pred".to_string(),
-                    *targets.get("risk_score").unwrap(),
-                ),
-                (
-                    "drawdown_probability_pred".to_string(),
-                    *targets.get("drawdown_probability").unwrap(),
-                ),
-                (
-                    "tail_event_probability_pred".to_string(),
-                    *targets.get("tail_event_probability").unwrap(),
-                ),
-                (
-                    "volatility_spike_probability_pred".to_string(),
-                    *targets.get("volatility_spike_probability").unwrap(),
-                ),
-                (
-                    "liquidity_drop_probability_pred".to_string(),
-                    *targets.get("liquidity_drop_probability").unwrap(),
-                ),
-            ]),
+            data: targets
+                .get_data()
+                .iter()
+                .filter(|(key, _)| !is_derived_field(key))
+                .map(|(key, value)| (get_prediction_name(key), *value))
+                .collect(),
         }
     }
 
@@ -304,6 +207,7 @@ impl DataMap {
         self.data.insert(key, value);
     }
 
+    #[allow(dead_code)]
     pub fn entry(&mut self, key: String) -> std::collections::btree_map::Entry<'_, String, f64> {
         self.data.entry(key)
     }
@@ -404,5 +308,68 @@ impl Timeframe {
             "1w" => Some(Timeframe::W1),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::requests::database::standart::SQLStandart;
+    use std::collections::BTreeMap;
+
+    fn map() -> DataMap {
+        DataMap::new(
+            Some("ANY".to_string()),
+            BTreeMap::from([
+                ("feature_a".to_string(), 1.0),
+                ("feature_b".to_string(), 2.0),
+                ("custom_target".to_string(), 3.0),
+                ("custom_target_pred".to_string(), 3.5),
+                ("custom_target_confidence".to_string(), 90.0),
+            ]),
+        )
+    }
+
+    #[test]
+    fn to_standart_selects_any_dynamic_field_set() {
+        let standard = SQLStandart::new(["feature_b"], ["custom_target"]);
+        let selected = map().to_standart(&standard);
+
+        assert_eq!(selected.len(), 2);
+        assert_eq!(selected.get("feature_b"), Some(&2.0));
+        assert_eq!(selected.get("custom_target"), Some(&3.0));
+        assert!(selected.get("feature_a").is_none());
+    }
+
+    #[test]
+    fn prediction_features_follow_the_naming_convention() {
+        let predictions = map().prediction_features();
+
+        assert_eq!(predictions.len(), 2);
+        assert_eq!(predictions.get("custom_target_pred"), Some(&3.5));
+        assert_eq!(predictions.get("custom_target_confidence"), Some(&90.0));
+        assert!(predictions.get("custom_target").is_none());
+    }
+
+    #[test]
+    fn accuracy_and_predictions_do_not_depend_on_known_fields() {
+        let targets = DataMap::new(
+            None,
+            BTreeMap::from([
+                ("alpha".to_string(), 1.0),
+                ("beta".to_string(), 2.0),
+                ("alpha_pred".to_string(), 3.0),
+            ]),
+        );
+
+        let predictions = DataMap::generate_predictions(&targets);
+        assert_eq!(predictions.get("alpha_pred"), Some(&1.0));
+        assert_eq!(predictions.get("beta_pred"), Some(&2.0));
+        // Derived fields are not re-wrapped into another prediction field.
+        assert!(predictions.get("alpha_pred_pred").is_none());
+
+        let accuracy = DataMap::generate_accuracy(&["alpha".to_string(), "beta".to_string()]);
+        assert_eq!(accuracy.get("alpha_confidence"), Some(&100.0));
+        assert_eq!(accuracy.get("beta_confidence"), Some(&100.0));
     }
 }

@@ -98,6 +98,14 @@ pub struct RuntimeConfig {
     pub with_model: bool,
     pub cycle_type: CycleType,
     pub mode: PrintMode,
+    /// Field that prediction loops read from the model output. This replaces
+    /// the previously hard-coded `future_return` parameter.
+    #[serde(default = "default_prediction_target")]
+    pub prediction_target: String,
+}
+
+pub fn default_prediction_target() -> String {
+    "future_return".to_string()
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -139,7 +147,7 @@ impl Default for Config {
                 params: ModelParams::Single {
                     params: crate::models::SingleModelParams::XGBoost {
                         task_type: TaskType::Regression,
-                        target_type: crate::models::TargetType::FutureReturn,
+                        target_type: "future_return".to_string(),
                         n_estimators: 100,
                         max_depth: 5,
                     },
@@ -185,6 +193,7 @@ impl Default for Config {
                 with_saves: true,
                 cycle_type: CycleType::Loader,
                 mode: PrintMode::Print,
+                prediction_target: default_prediction_target(),
             },
             exchange: ExchangeConfig {
                 symbols: vec!["BTCUSDT".to_string()],
@@ -206,7 +215,7 @@ impl Default for ModelConfig {
             params: ModelParams::Single {
                 params: crate::models::SingleModelParams::XGBoost {
                     task_type: TaskType::Regression,
-                    target_type: crate::models::TargetType::FutureReturn,
+                    target_type: "future_return".to_string(),
                     n_estimators: 100,
                     max_depth: 5,
                 },
@@ -272,6 +281,7 @@ impl Default for RuntimeConfig {
             with_saves: true,
             cycle_type: CycleType::Loader,
             mode: PrintMode::Print,
+            prediction_target: default_prediction_target(),
         }
     }
 }
@@ -286,6 +296,114 @@ impl Default for ExchangeConfig {
                 main_timeframe: "15m".to_string(),
                 background_timeframe: "1m".to_string(),
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shipped_model_config_deserializes_dynamic_layers() {
+        let yaml = include_str!("../../../../config/model.yaml");
+        let config: ModelConfig =
+            serde_yaml::from_str(yaml).expect("config/model.yaml should deserialize");
+
+        match &config.params {
+            ModelParams::Ensemble { layers } => {
+                assert!(!layers.is_empty());
+                assert!(layers.iter().all(|layer| !layer.models.is_empty()));
+                assert!(!config.params.targets().is_empty());
+
+                let final_targets = layers.last().unwrap().targets();
+                let intermediate = config.params.intermediate_targets();
+                assert!(
+                    intermediate
+                        .iter()
+                        .all(|target| !final_targets.contains(target))
+                );
+                assert_eq!(
+                    intermediate.len() + final_targets.len(),
+                    config.params.targets().len()
+                );
+            }
+            ModelParams::Single { .. } => panic!("expected an ensemble configuration"),
+        }
+    }
+
+    #[test]
+    fn shipped_runtime_config_deserializes() {
+        let yaml = include_str!("../../../../config/runtime.yaml");
+        let config: RuntimeConfig =
+            serde_yaml::from_str(yaml).expect("config/runtime.yaml should deserialize");
+        assert!(!config.prediction_target.is_empty());
+    }
+
+    #[test]
+    fn runtime_prediction_target_defaults_when_missing() {
+        let yaml = "\
+type: backtest\n\
+with_training: true\n\
+with_saves: false\n\
+with_model: true\n\
+cycle_type: training\n\
+mode: print\n";
+
+        let config: RuntimeConfig = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(config.prediction_target, default_prediction_target());
+    }
+
+    #[test]
+    fn runtime_prediction_target_is_configurable() {
+        let yaml = "\
+type: backtest\n\
+with_training: true\n\
+with_saves: false\n\
+with_model: true\n\
+cycle_type: training\n\
+mode: print\n\
+prediction_target: any_configured_target\n";
+
+        let config: RuntimeConfig = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(config.prediction_target, "any_configured_target");
+    }
+
+    #[test]
+    fn arbitrary_layers_models_and_targets_can_be_configured() {
+        let yaml = r#"
+model_struct: ensemble
+params:
+  type: ensemble
+  layers:
+    - name: custom_layer
+      features:
+        base: true
+        previous: false
+        all_previous: false
+        explicit:
+          - an_extra_field
+      models:
+        - kind: Linear
+          task_type: regression
+          target_type: any_custom_target
+          solver: SVD
+train_test_split:
+  train_ratio: 0.8
+metric: R2
+generate_plots: false
+seed: 1
+"#;
+
+        let config: ModelConfig = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(config.params.targets(), ["any_custom_target"]);
+
+        match config.params {
+            ModelParams::Ensemble { layers } => {
+                assert_eq!(layers[0].name, "custom_layer");
+                assert_eq!(layers[0].features.explicit, ["an_extra_field"]);
+            }
+            ModelParams::Single { .. } => panic!("expected an ensemble configuration"),
         }
     }
 }

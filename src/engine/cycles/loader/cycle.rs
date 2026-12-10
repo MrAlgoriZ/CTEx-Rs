@@ -102,10 +102,12 @@ impl LoaderCycle {
                 );
 
                 if self.config.prints.cycle.target {
-                    let target = targets.get("future_return").unwrap();
+                    let target = targets
+                        .get(&self.config.runtime.prediction_target)
+                        .ok_or_else(|| anyhow!("Target is missing in collected data"))?;
 
                     debug!(
-                        "{} {}Future return: {:.5}",
+                        "{} {}Target: {:.5}",
                         self.print_symbol,
                         Fore::White.as_str(),
                         target,
@@ -198,8 +200,8 @@ impl LoaderCycle {
 
     // --- Methods ---
     async fn save_data(&self, data: DataMap, pool: &PgPool) -> Result<()> {
-        if data.has_target() && self.config.runtime.with_saves {
-            SQLStandart::Dummy.insert_row(pool, data).await?;
+        if data.contains(&self.config.runtime.prediction_target) && self.config.runtime.with_saves {
+            SQLStandart::insert_row(pool, data).await?;
             Ok(())
         } else {
             Err(anyhow!("DataMap must has the target!"))

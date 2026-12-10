@@ -176,6 +176,31 @@ pub fn collect_features(ohlcv: [Candle; OHLCV_LEN]) -> BTreeMap<String, f64> {
     ])
 }
 
+/// Canonical target columns produced by [`collect_targets`].
+///
+/// This list belongs to the feature-engineering domain: it is the contract
+/// between data collection and the model layer. The model layer consumes it to
+/// keep future/target information out of the base feature set, so adding a new
+/// target only requires updating data collection (this list) and configuration.
+pub const TARGET_COLUMNS: &[&str] = &[
+    "future_volatility",
+    "future_volume_return",
+    "future_trend_strength",
+    "future_range",
+    "future_return_mean",
+    "future_return_std",
+    "future_return_skewness",
+    "future_return_kurtosis",
+    "risk_score",
+    "drawdown_probability",
+    "tail_event_probability",
+    "volatility_spike_probability",
+    "liquidity_drop_probability",
+    "future_return",
+    "action_type",
+    "position_size",
+];
+
 pub fn collect_targets(ohlcv: &[Candle; OHLCV_LEN]) -> BTreeMap<String, f64> {
     let future_close = ohlcv[OHLCV_LEN - 1].close;
     let future_high = ohlcv[OHLCV_LEN - 1].high;
@@ -229,4 +254,30 @@ pub fn collect_targets(ohlcv: &[Candle; OHLCV_LEN]) -> BTreeMap<String, f64> {
         ("action_type".to_string(), action_type),
         ("position_size".to_string(), position_size),
     ])
+}
+
+#[cfg(test)]
+mod target_columns_tests {
+    use super::*;
+
+    #[test]
+    fn target_columns_match_collect_targets_output() {
+        let ohlcv: [Candle; OHLCV_LEN] = std::array::from_fn(|i| Candle {
+            open: 100.0 + i as f64,
+            high: 101.0 + i as f64,
+            low: 99.0 + i as f64,
+            close: 100.5 + i as f64,
+            volume: 10.0 + i as f64,
+        });
+
+        let targets = collect_targets(&ohlcv);
+        let produced = targets.keys().cloned().collect::<Vec<_>>();
+        let mut expected = TARGET_COLUMNS
+            .iter()
+            .map(|column| column.to_string())
+            .collect::<Vec<_>>();
+        expected.sort();
+
+        assert_eq!(produced, expected);
+    }
 }

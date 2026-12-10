@@ -16,7 +16,7 @@ use crate::data::requests::database::standart::SQLStandart;
 use crate::engine::actors::prediction::PredictionsCommand;
 use crate::engine::utils::config::config_types::Config;
 use crate::engine::utils::config::load_config::config;
-use crate::models::TargetType;
+
 use crate::models::TaskType;
 use crate::models::model::{Model, ModelDependencies};
 
@@ -24,7 +24,7 @@ pub struct Linear {
     model: Option<LinearRegression<f64, f64, DenseMatrix<f64>, Vec<f64>>>,
     task_type: TaskType,
     name: String,
-    target_type: TargetType,
+    target_name: String,
     symbol_columns: Option<Vec<String>>,
     config: &'static Config,
     prediction_tx: Option<mpsc::Sender<PredictionsCommand>>,
@@ -37,7 +37,7 @@ impl Linear {
     pub fn new(
         prediction_tx: Option<mpsc::Sender<PredictionsCommand>>,
         task_type: TaskType,
-        target_type: TargetType,
+        target_name: String,
         standart: SQLStandart,
         pool: PgPool,
         solver: String,
@@ -46,7 +46,7 @@ impl Linear {
             model: None,
             task_type,
             name: "Linear".to_string(),
-            target_type,
+            target_name,
             symbol_columns: None,
             config: config(),
             prediction_tx,
@@ -83,7 +83,7 @@ impl ModelDependencies for Linear {
     }
 
     fn get_target_name(&self) -> &str {
-        self.target_type.get_name()
+        &self.target_name
     }
 
     fn get_standart(&self) -> &SQLStandart {

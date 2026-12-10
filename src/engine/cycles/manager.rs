@@ -6,7 +6,6 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Duration, sleep};
 
 use crate::data::requests::ccxt::client::CCXTClient;
-use crate::data::requests::database::standart::SQLStandart;
 use crate::engine::actors::chain::{ChainActor, ChainCommand};
 use crate::engine::actors::counter::{CounterActor, CounterCommand};
 use crate::engine::actors::model::{ModelActor, ModelCommand};
@@ -20,8 +19,8 @@ use crate::engine::utils::colors::Fore;
 use crate::engine::utils::config::config_types::{Config, CycleType, RuntimeType};
 use crate::engine::utils::config::load_config::config;
 use crate::engine::utils::config::load_env::load_env;
-use crate::models::model::{Model, init_ensemble_model, init_single_model};
-use crate::models::{ModelParams, ModelStructure};
+use crate::models::ModelStructure;
+use crate::models::model::create_model;
 
 pub enum CycleError {
     SymbolDoesNotExist,
@@ -435,51 +434,9 @@ impl CycleManager {
 
         let params = config().model.params.clone();
 
-        let mut model: Box<dyn Model + Send + Sync> = match params {
-            ModelParams::Ensemble {
-                future_volatility_model_params,
-                future_volume_return_model_params,
-                future_trend_strength_model_params,
-                future_range_model_params,
-                future_return_mean_model_params,
-                future_return_std_model_params,
-                future_return_skew_model_params,
-                future_return_kurt_model_params,
-                risk_score_model_params,
-                drawdown_probability_model_params,
-                tail_event_probability_model_params,
-                volatility_spike_probability_model_params,
-                liquidity_drop_probability_model_params,
-                future_return_model_params,
-                action_type_model_params,
-                position_size_model_params,
-            } => init_ensemble_model(
-                Some(self.prediction_tx.clone()),
-                pool.clone(),
-                future_volatility_model_params,
-                future_volume_return_model_params,
-                future_trend_strength_model_params,
-                future_range_model_params,
-                future_return_mean_model_params,
-                future_return_std_model_params,
-                future_return_skew_model_params,
-                future_return_kurt_model_params,
-                risk_score_model_params,
-                drawdown_probability_model_params,
-                tail_event_probability_model_params,
-                volatility_spike_probability_model_params,
-                liquidity_drop_probability_model_params,
-                future_return_model_params,
-                action_type_model_params,
-                position_size_model_params,
-            ),
-            ModelParams::Single { params } => init_single_model(
-                params,
-                Some(self.prediction_tx.clone()),
-                SQLStandart::SingleModel,
-                pool,
-            ),
-        };
+        let mut model = create_model(params, Some(self.prediction_tx.clone()), pool)
+            .await
+            .map_err(|e| format!("Model initialization error: {}", e))?;
 
         model
             .train()

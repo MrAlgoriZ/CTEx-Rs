@@ -108,6 +108,7 @@ runtime:
   with_saves: true
   with_model: false
   cycle_type: loader
+  prediction_target: future_return
 ```
 
 **`type`** — execution type:
@@ -128,6 +129,10 @@ runtime:
 | `loaderwm` | Load data with model-aware handling               |
 | `training` | Train the model                                   |
 | `sandbox`  | Sandbox experiment mode                           |
+
+**`prediction_target`** — the field prediction loops read from the model output
+(for example `future_return`). Any target configured for the model can be used.
+If omitted it defaults to `future_return`.
 
 ---
 

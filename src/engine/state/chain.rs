@@ -76,7 +76,7 @@ impl Chain {
 
         chain.iter().for_each(|b| {
             predictions.push(b.predictions[target_type]);
-            targets.push(b.targets[&get_target_name(target_type).unwrap()]);
+            targets.push(b.targets[&get_target_name(target_type)]);
         });
 
         let mae = mean_absolute_error(&targets, &predictions);
@@ -101,7 +101,8 @@ impl Chain {
             .iter()
             .last()
             .ok_or(anyhow!("Chain is empty"))?
-            .predictions.keys()
+            .predictions
+            .keys()
             .collect::<Vec<_>>();
         debug!("{:?}", models);
 
@@ -119,7 +120,7 @@ impl Chain {
             let pred_vals: Vec<f64> = chain.iter().map(|b| b.predictions[*model]).collect();
             let tgt_vals: Vec<f64> = chain
                 .iter()
-                .map(|b| b.targets[&get_target_name(model).unwrap()])
+                .map(|b| b.targets[&get_target_name(model)])
                 .collect();
 
             let all_vals: Vec<f64> = prices
@@ -136,7 +137,7 @@ impl Chain {
             let n = chain.len();
             let filename: PathBuf = [
                 "plots",
-                &format!("{}_{}.png", symbol, get_target_name(model).unwrap()),
+                &format!("{}_{}.png", symbol, get_target_name(model)),
             ]
             .iter()
             .collect();
@@ -148,7 +149,7 @@ impl Chain {
 
             let mut chart = ChartBuilder::on(&chart_area)
                 .caption(
-                    format!("{} — {}", symbol, get_target_name(model).unwrap()),
+                    format!("{} — {}", symbol, get_target_name(model)),
                     ("sans-serif", 22).into_font().color(&WHITE),
                 )
                 .margin(20)
@@ -190,7 +191,7 @@ impl Chain {
                     chain
                         .iter()
                         .enumerate()
-                        .map(|(i, b)| (i, b.targets[&get_target_name(model).unwrap()])),
+                        .map(|(i, b)| (i, b.targets[&get_target_name(model)])),
                     ShapeStyle {
                         color: RGBAColor(80, 180, 255, 1.0),
                         filled: true,

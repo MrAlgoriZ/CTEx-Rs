@@ -113,7 +113,9 @@ impl LoaderWMCycle {
                     collect_targets(ohlcv[..OHLCV_LEN].try_into().unwrap()),
                 );
 
-                let target = targets.get("future_return").unwrap();
+                let target = targets
+                    .get(&self.config.runtime.prediction_target)
+                    .ok_or_else(|| anyhow!("Prediction target is missing in collected data"))?;
                 let percent = ((target.clone() - prediction.unwrap()) / target.clone()).abs();
 
                 if self.config.prints.cycle.target {
@@ -245,7 +247,9 @@ impl LoaderWMCycle {
                     let _ = mtx.send(ModelCommand::GetAccuracy { respond_to: tx }).await;
                     rx.await.map_err(|e| anyhow!(e))?
                 } else {
-                    Some(DataMap::generate_accuracy())
+                    Some(DataMap::generate_accuracy(
+                        &self.config.model.params.intermediate_targets(),
+                    ))
                 };
                 let ohlcv = window[..OHLCV_LEN]
                     .iter()
@@ -257,7 +261,9 @@ impl LoaderWMCycle {
                     collect_targets(ohlcv.clone()[..OHLCV_LEN].try_into().unwrap()),
                 );
 
-                let target = targets.get("future_return").unwrap();
+                let target = targets
+                    .get(&self.config.runtime.prediction_target)
+                    .ok_or_else(|| anyhow!("Prediction target is missing in collected data"))?;
                 if let Some(pred) = prediction {
                     let percent = ((target.clone() - pred) / target.clone()).abs();
                     debug!("{}", percent);
@@ -270,23 +276,22 @@ impl LoaderWMCycle {
                         base = base + acc;
                     }
                     if let Some(preds) = self.last_predictions.clone() {
-                        base = base
-                            + preds
-                                .to_standart(&SQLStandart::ThirdLayer)
-                                .get_only_features()
+                        base = base + preds.prediction_features()
 
-                        // Use only features from third layer (preds + confidence of second layer)
+                        // Use only derived prediction/confidence fields
                     } else {
-                        base = base + DataMap::generate_predictions(targets.clone())
+                        // Only intermediate layers persist `<target>_pred`
+                        // fields, so final targets are excluded here.
+                        let intermediate = self.config.model.params.intermediate_targets();
+                        base = base
+                            + DataMap::generate_predictions(&targets.only_targets(&intermediate))
                     }
                     base
                 };
 
                 // Inline copy of handle_mistake method
                 if self.config.runtime.with_saves {
-                    SQLStandart::Dummy
-                        .insert_row(&self.pool, summary_data)
-                        .await?;
+                    SQLStandart::insert_row(&self.pool, summary_data).await?;
                 }
 
                 if self.config.runtime.with_training

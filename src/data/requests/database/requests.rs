@@ -1,6 +1,6 @@
 use anyhow::{Result, anyhow};
 use log::error;
-use sqlx::{Column, Error, PgPool, Row, query};
+use sqlx::{Column, Error, PgPool, Row, query, query_scalar};
 use std::collections::BTreeMap;
 
 use crate::data::data_interfaces::DataMap;
@@ -8,15 +8,16 @@ use crate::data::requests::database::standart::SQLStandart;
 use crate::engine::utils::colors::Fore;
 
 impl SQLStandart {
+    /// Loads every row from the `dataset` table using this standard's dynamic
+    /// column list.
     pub async fn select_all(&self, pool: &PgPool) -> Result<Vec<DataMap>, Error> {
-        let columns = self.get_columns();
-        let targets = self.get_target_list();
+        let all_columns = self.columns();
 
-        let all_columns = columns
-            .iter()
-            .map(|c| c.to_string())
-            .chain(targets.iter().map(|c| c.to_string()))
-            .collect::<Vec<_>>();
+        if all_columns.is_empty() {
+            return Err(Error::Configuration(
+                "SQLStandart has no columns to select".into(),
+            ));
+        }
 
         let rows = sqlx::query(&format!(
             "SELECT symbol, {} FROM dataset",
@@ -43,7 +44,25 @@ impl SQLStandart {
         Ok(result)
     }
 
-    pub async fn insert_row(&self, pool: &PgPool, values: DataMap) -> Result<()> {
+    /// Introspects the `dataset` table and returns its columns in declaration
+    /// order.
+    ///
+    /// This is what allows the architecture to pick up newly added database
+    /// fields automatically instead of relying on hard-coded field lists.
+    pub async fn dataset_columns(pool: &PgPool) -> Result<Vec<String>, Error> {
+        query_scalar::<_, String>(
+            "SELECT column_name \
+             FROM information_schema.columns \
+             WHERE table_schema = current_schema() AND table_name = 'dataset' \
+             ORDER BY ordinal_position",
+        )
+        .fetch_all(pool)
+        .await
+    }
+
+    /// Saves a dynamic row. Columns are taken from the `DataMap` itself, so no
+    /// fixed schema is required.
+    pub async fn insert_row(pool: &PgPool, values: DataMap) -> Result<()> {
         let columns = values.get_keys();
         let columns_str = columns.join(", ");
 

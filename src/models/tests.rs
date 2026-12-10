@@ -1,7 +1,5 @@
 #[tokio::test]
 async fn test_training() -> anyhow::Result<()> {
-    use crate::data::requests::database::standart::SQLStandart;
-
     dotenvy::dotenv().ok();
 
     let pool =
@@ -14,57 +12,11 @@ async fn test_training() -> anyhow::Result<()> {
         .params
         .clone();
 
-    match params {
-        crate::models::ModelParams::Ensemble {
-            future_volatility_model_params,
-            future_volume_return_model_params,
-            future_trend_strength_model_params,
-            future_range_model_params,
-            future_return_mean_model_params,
-            future_return_std_model_params,
-            future_return_skew_model_params,
-            future_return_kurt_model_params,
-            risk_score_model_params,
-            drawdown_probability_model_params,
-            tail_event_probability_model_params,
-            volatility_spike_probability_model_params,
-            liquidity_drop_probability_model_params,
-            future_return_model_params,
-            action_type_model_params,
-            position_size_model_params,
-        } => {
-            let mut model = crate::models::model::init_ensemble_model(
-                None,
-                pool,
-                future_volatility_model_params,
-                future_volume_return_model_params,
-                future_trend_strength_model_params,
-                future_range_model_params,
-                future_return_mean_model_params,
-                future_return_std_model_params,
-                future_return_skew_model_params,
-                future_return_kurt_model_params,
-                risk_score_model_params,
-                drawdown_probability_model_params,
-                tail_event_probability_model_params,
-                volatility_spike_probability_model_params,
-                liquidity_drop_probability_model_params,
-                future_return_model_params,
-                action_type_model_params,
-                position_size_model_params,
-            );
-            model.train().await?;
-        }
-        crate::models::ModelParams::Single { params } => {
-            let mut model = crate::models::model::init_single_model(
-                params,
-                None,
-                SQLStandart::SingleModel,
-                pool,
-            );
-            model.train().await?;
-        }
-    }
+    // Model discovery (base features, layer standards) is fully driven by the
+    // configuration and the database schema, so this test needs no knowledge of
+    // concrete fields or layer counts.
+    let mut model = crate::models::model::create_model(params, None, pool).await?;
+    model.train().await?;
 
     Ok(())
 }
@@ -72,7 +24,6 @@ async fn test_training() -> anyhow::Result<()> {
 #[tokio::test]
 async fn find_best_model_config() -> anyhow::Result<()> {
     use crate::data::requests::database::standart::SQLStandart;
-    use crate::models::TargetType;
     use crate::models::model::{Model, ModelDependencies};
     use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
     use std::time::Duration;
@@ -85,30 +36,33 @@ async fn find_best_model_config() -> anyhow::Result<()> {
             .map_err(|e| return anyhow::anyhow!(format!("{}", e)))?;
 
     let targets = [
-        (TargetType::FutureVolatility, SQLStandart::FirstLayer),
-        (TargetType::FutureVolumeReturn, SQLStandart::FirstLayer),
-        (TargetType::FutureTrendStrength, SQLStandart::FirstLayer),
-        (TargetType::FutureRange, SQLStandart::FirstLayer),
-        (TargetType::FutureReturnMean, SQLStandart::FirstLayer),
-        (TargetType::FutureReturnStd, SQLStandart::FirstLayer),
-        (TargetType::FutureReturnSkewness, SQLStandart::FirstLayer),
-        (TargetType::FutureReturnKurtosis, SQLStandart::FirstLayer),
-        (TargetType::RiskScore, SQLStandart::SecondLayer),
-        (TargetType::DrawdownProbability, SQLStandart::SecondLayer),
-        (TargetType::TailEventProbability, SQLStandart::SecondLayer),
-        (
-            TargetType::VolatilitySpikeProbability,
-            SQLStandart::SecondLayer,
-        ),
-        (
-            TargetType::LiquidityDropProbability,
-            SQLStandart::SecondLayer,
-        ),
-        (TargetType::FutureReturn, SQLStandart::ThirdLayer),
-        (TargetType::ActionType, SQLStandart::ThirdLayer),
-        (TargetType::PositionSize, SQLStandart::ThirdLayer),
-        (TargetType::PositionSize, SQLStandart::SingleModel),
+        "future_volatility".to_string(),
+        "future_volume_return".to_string(),
+        "future_trend_strength".to_string(),
+        "future_range".to_string(),
+        "future_return_mean".to_string(),
+        "future_return_std".to_string(),
+        "future_return_skewness".to_string(),
+        "future_return_kurtosis".to_string(),
+        "risk_score".to_string(),
+        "drawdown_probability".to_string(),
+        "tail_event_probability".to_string(),
+        "volatility_spike_probability".to_string(),
+        "liquidity_drop_probability".to_string(),
+        "future_return".to_string(),
+        "action_type".to_string(),
+        "position_size".to_string(),
     ];
+
+    // Base features are discovered from the schema, so the search keeps
+    // working when dataset fields are added or removed.
+    let dataset_columns = SQLStandart::dataset_columns(&pool).await?;
+    let base_columns = dataset_columns
+        .into_iter()
+        .filter(|column| column != "id" && column != "symbol")
+        .filter(|column| !targets.contains(column))
+        .filter(|column| !crate::data::requests::database::standart::is_derived_field(column))
+        .collect::<Vec<_>>();
 
     let total_runs: u64 = ((targets.len() - 1) as u64 * (10 + 1250 + 2 + 10 + 50 + 20 + 1250))
         + (1250 + 50 + 20 + 1250);
@@ -133,13 +87,14 @@ async fn find_best_model_config() -> anyhow::Result<()> {
     target_pb.enable_steady_tick(Duration::from_millis(120));
 
     let mut all_configs: Vec<(
-        TargetType,
+        String,
         std::collections::HashMap<String, f64>,
         crate::engine::utils::config::config_types::ModelConfig,
     )> = Vec::new();
 
     for target in targets.iter() {
-        let target_name = format!("{:?}", target.0);
+        let target_name = target.clone();
+        let standart = SQLStandart::new(base_columns.clone(), [target.clone()]);
         target_pb.set_prefix(target_name.clone());
 
         // XGBoost
@@ -149,8 +104,8 @@ async fn find_best_model_config() -> anyhow::Result<()> {
 
             for n_estimators in n_estimators_arr.into_iter() {
                 for max_depth in max_depth_arr.into_iter() {
-                    match target.clone().0 {
-                        TargetType::ActionType => (),
+                    match target.as_str() {
+                        "action_type" => (),
                         _ => {
                             target_pb.set_message(format!(
                                 "XGBoost n_estimators={n_estimators} max_depth={max_depth}"
@@ -159,14 +114,14 @@ async fn find_best_model_config() -> anyhow::Result<()> {
                             let mut xgboost = crate::models::xgboost::XGBoost::new(
                                 None,
                                 crate::models::TaskType::Regression,
-                                target.0,
-                                target.1,
+                                target.clone(),
+                                standart.clone(),
                                 pool.clone(),
                                 n_estimators,
                                 max_depth,
                             );
                             all_configs.push((
-                                target.clone().0,
+                                target.clone(),
                                 xgboost.train().await?.unwrap(),
                                 xgboost.get_config().model.clone(),
                             ));
@@ -192,13 +147,13 @@ async fn find_best_model_config() -> anyhow::Result<()> {
                             for m in m_arr.into_iter() {
                                 target_pb.set_message(format!("RandomForest n_trees={n_trees} depth={max_depth} leaf={min_samples_leaf} split={min_samples_split} m={m}"));
 
-                                match target.clone().0 {
-                                    TargetType::ActionType => {
+                                match target.as_str() {
+                                    "action_type" => {
                                         let mut rf = crate::models::randomforest::RandomForest::new(
                                             None,
                                             crate::models::TaskType::Classification,
-                                            target.0,
-                                            target.1,
+                                            target.clone(),
+                                            standart.clone(),
                                             pool.clone(),
                                             n_trees,
                                             max_depth,
@@ -207,7 +162,7 @@ async fn find_best_model_config() -> anyhow::Result<()> {
                                             m,
                                         );
                                         all_configs.push((
-                                            target.clone().0,
+                                            target.clone(),
                                             rf.train().await?.unwrap(),
                                             rf.get_config().model.clone(),
                                         ));
@@ -216,8 +171,8 @@ async fn find_best_model_config() -> anyhow::Result<()> {
                                         let mut rf = crate::models::randomforest::RandomForest::new(
                                             None,
                                             crate::models::TaskType::Regression,
-                                            target.0,
-                                            target.1,
+                                            target.clone(),
+                                            standart.clone(),
                                             pool.clone(),
                                             n_trees,
                                             max_depth,
@@ -226,7 +181,7 @@ async fn find_best_model_config() -> anyhow::Result<()> {
                                             m,
                                         );
                                         all_configs.push((
-                                            target.clone().0,
+                                            target.clone(),
                                             rf.train().await?.unwrap(),
                                             rf.get_config().model.clone(),
                                         ));
@@ -246,19 +201,19 @@ async fn find_best_model_config() -> anyhow::Result<()> {
 
             for solver in solver_arr.into_iter() {
                 target_pb.set_message(format!("Linear solver={solver}"));
-                match target.clone().0 {
-                    TargetType::ActionType => (),
+                match target.as_str() {
+                    "action_type" => (),
                     _ => {
                         let mut lr = crate::models::linear::Linear::new(
                             None,
                             crate::models::TaskType::Regression,
-                            target.0,
-                            target.1,
+                            target.clone(),
+                            standart.clone(),
                             pool.clone(),
                             solver.clone(),
                         );
                         all_configs.push((
-                            target.clone().0,
+                            target.clone(),
                             lr.train().await?.unwrap(),
                             lr.get_config().model.clone(),
                         ));
@@ -275,21 +230,21 @@ async fn find_best_model_config() -> anyhow::Result<()> {
 
             for alpha in alpha_arr.into_iter() {
                 for solver in solver_arr.clone().into_iter() {
-                    match target.clone().0 {
-                        TargetType::ActionType => (),
+                    match target.as_str() {
+                        "action_type" => (),
                         _ => {
                             target_pb.set_message(format!("Ridge alpha={alpha} solver={solver}"));
                             let mut ridge = crate::models::ridge::Ridge::new(
                                 None,
                                 crate::models::TaskType::Regression,
-                                target.0,
-                                target.1,
+                                target.clone(),
+                                standart.clone(),
                                 pool.clone(),
                                 solver.clone(),
                                 alpha.clone(),
                             );
                             all_configs.push((
-                                target.clone().0,
+                                target.clone(),
                                 ridge.train().await?.unwrap(),
                                 ridge.get_config().model.clone(),
                             ));
@@ -313,20 +268,20 @@ async fn find_best_model_config() -> anyhow::Result<()> {
                             "DecisionTree depth={max_depth} leaf={min_samples_leaf} split={min_samples_split}"
                         ));
 
-                        match target.clone().0 {
-                            TargetType::ActionType => {
+                        match target.as_str() {
+                            "action_type" => {
                                 let mut dt = crate::models::decisiontree::DecisionTree::new(
                                     None,
                                     crate::models::TaskType::Classification,
-                                    target.0,
-                                    target.1,
+                                    target.clone(),
+                                    standart.clone(),
                                     pool.clone(),
                                     max_depth,
                                     min_samples_leaf,
                                     min_samples_split,
                                 );
                                 all_configs.push((
-                                    target.clone().0,
+                                    target.clone(),
                                     dt.train().await?.unwrap(),
                                     dt.get_config().model.clone(),
                                 ));
@@ -335,15 +290,15 @@ async fn find_best_model_config() -> anyhow::Result<()> {
                                 let mut dt = crate::models::decisiontree::DecisionTree::new(
                                     None,
                                     crate::models::TaskType::Regression,
-                                    target.0,
-                                    target.1,
+                                    target.clone(),
+                                    standart.clone(),
                                     pool.clone(),
                                     max_depth,
                                     min_samples_leaf,
                                     min_samples_split,
                                 );
                                 all_configs.push((
-                                    target.clone().0,
+                                    target.clone(),
                                     dt.train().await?.unwrap(),
                                     dt.get_config().model.clone(),
                                 ));
@@ -368,20 +323,20 @@ async fn find_best_model_config() -> anyhow::Result<()> {
                         target_pb.set_message(format!(
                             "KNN algorithm={algorithm} weight={weight} k={k}"
                         ));
-                        match target.clone().0 {
-                            TargetType::ActionType => {
+                        match target.as_str() {
+                            "action_type" => {
                                 let mut knn = crate::models::knn::KNN::new(
                                     None,
                                     crate::models::TaskType::Classification,
-                                    target.0,
-                                    target.1,
+                                    target.clone(),
+                                    standart.clone(),
                                     pool.clone(),
                                     algorithm.clone(),
                                     weight.clone(),
                                     k,
                                 );
                                 all_configs.push((
-                                    target.clone().0,
+                                    target.clone(),
                                     knn.train().await?.unwrap(),
                                     knn.get_config().model.clone(),
                                 ));
@@ -390,15 +345,15 @@ async fn find_best_model_config() -> anyhow::Result<()> {
                                 let mut knn = crate::models::knn::KNN::new(
                                     None,
                                     crate::models::TaskType::Regression,
-                                    target.0,
-                                    target.1,
+                                    target.clone(),
+                                    standart.clone(),
                                     pool.clone(),
                                     algorithm.clone(),
                                     weight.clone(),
                                     k,
                                 );
                                 all_configs.push((
-                                    target.clone().0,
+                                    target.clone(),
                                     knn.train().await?.unwrap(),
                                     knn.get_config().model.clone(),
                                 ));
@@ -423,8 +378,8 @@ async fn find_best_model_config() -> anyhow::Result<()> {
                     for min_samples_leaf in min_samples_leaf_arr.into_iter() {
                         for min_samples_split in min_samples_split_arr.into_iter() {
                             for m in m_arr.into_iter() {
-                                match target.clone().0 {
-                                    TargetType::ActionType => {}
+                                match target.as_str() {
+                                    "action_type" => {}
                                     _ => {
                                         target_pb.set_message(format!(
                                             "ExtraTrees n_trees={n_trees} depth={max_depth} leaf={min_samples_leaf} split={min_samples_split} m={m}"
@@ -434,8 +389,8 @@ async fn find_best_model_config() -> anyhow::Result<()> {
                                             crate::models::randomforest::RandomForest::new(
                                                 None,
                                                 crate::models::TaskType::Regression,
-                                                target.0,
-                                                target.1,
+                                                target.clone(),
+                                                standart.clone(),
                                                 pool.clone(),
                                                 n_trees,
                                                 max_depth,
@@ -444,7 +399,7 @@ async fn find_best_model_config() -> anyhow::Result<()> {
                                                 m,
                                             );
                                         all_configs.push((
-                                            target.clone().0,
+                                            target.clone(),
                                             extra_trees.train().await?.unwrap(),
                                             extra_trees.get_config().model.clone(),
                                         ));
@@ -480,7 +435,7 @@ async fn find_best_model_config() -> anyhow::Result<()> {
         std::collections::HashMap<
             String,
             (
-                TargetType,
+                String,
                 std::collections::HashMap<String, f64>,
                 crate::engine::utils::config::config_types::ModelConfig,
             ),
@@ -493,7 +448,7 @@ async fn find_best_model_config() -> anyhow::Result<()> {
 
     for entry in all_configs.iter() {
         let (target_type, metrics_map, config) = entry;
-        let target_key = format!("{:?}", target_type);
+        let target_key = target_type.clone();
 
         for metric in metrics.iter() {
             let is_higher_better = *higher_is_better.get(metric).unwrap_or(&false);
@@ -530,7 +485,7 @@ async fn find_best_model_config() -> anyhow::Result<()> {
 
         if let Some(per_target) = best_by_metric.get(metric) {
             let mut sorted_targets: Vec<_> = per_target.values().collect();
-            sorted_targets.sort_by(|a, b| format!("{:?}", a.0).cmp(&format!("{:?}", b.0)));
+            sorted_targets.sort_by(|a, b| a.0.clone().cmp(&b.0.clone()));
 
             for (target_type, metrics_map, model_config) in sorted_targets.iter() {
                 let metric_value = metrics_map.get(*metric).copied().unwrap_or(f64::NAN);

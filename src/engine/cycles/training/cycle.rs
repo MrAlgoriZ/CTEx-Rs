@@ -109,7 +109,9 @@ impl TrainingCycle {
                     collect_targets(ohlcv[..OHLCV_LEN].try_into().unwrap()),
                 );
 
-                let target = targets.get("future_return").unwrap();
+                let target = targets
+                    .get(&self.config.runtime.prediction_target)
+                    .ok_or_else(|| anyhow!("Prediction target is missing in collected data"))?;
                 let percent = ((target.clone() - prediction.unwrap()) / target.clone()).abs();
 
                 if self.config.prints.cycle.target {
@@ -238,7 +240,9 @@ impl TrainingCycle {
                     collect_targets(ohlcv.clone()[..OHLCV_LEN].try_into().unwrap()),
                 );
 
-                let target = targets.get("future_return").unwrap();
+                let target = targets
+                    .get(&self.config.runtime.prediction_target)
+                    .ok_or_else(|| anyhow!("Prediction target is missing in collected data"))?;
                 let percent = ((target.clone() - prediction.unwrap()) / target.clone()).abs();
 
                 counter.push(percent);
@@ -262,10 +266,7 @@ impl TrainingCycle {
                         }
 
                         if let Some(preds) = self.last_predictions.clone() {
-                            base = base
-                                + preds
-                                    .to_standart(&SQLStandart::ThirdLayer)
-                                    .get_only_features()
+                            base = base + preds.prediction_features()
                         }
 
                         base
@@ -273,9 +274,7 @@ impl TrainingCycle {
 
                     // Inline copy of handle_mistake method
                     if self.config.runtime.with_saves {
-                        SQLStandart::Dummy
-                            .insert_row(&self.pool, summary_data)
-                            .await?;
+                        SQLStandart::insert_row(&self.pool, summary_data).await?;
                     }
 
                     if self.config.runtime.with_training {

@@ -62,7 +62,9 @@ pub trait CycleWithModel: Cycle + CycleGettersForCycleWithModel {
         data: DataMap,
         model_tx: &mpsc::Sender<ModelCommand>,
     ) -> Result<f64> {
-        if !data.has_target() {
+        let prediction_target = self.get_config().runtime.prediction_target.clone();
+
+        if !data.contains(&prediction_target) {
             let (tx, rx) = oneshot::channel();
 
             model_tx
@@ -77,8 +79,13 @@ pub trait CycleWithModel: Cycle + CycleGettersForCycleWithModel {
             // debug!("pred: {:#?}", &pred);
 
             self.change_last_predictions(pred.clone());
-            pred.get("future_return")
-                .ok_or(anyhow!("Model must predict future return!"))
+            pred.get(&prediction_target)
+                .ok_or_else(|| {
+                    anyhow!(
+                        "Model must predict configured prediction target '{}'",
+                        prediction_target
+                    )
+                })
                 .copied()
         } else {
             Err(anyhow!("Data to prediction should not have the target"))
@@ -101,21 +108,16 @@ pub trait CycleWithModel: Cycle + CycleGettersForCycleWithModel {
         counter_tx: &mpsc::Sender<CounterCommand>,
         model_tx: Option<&mpsc::Sender<ModelCommand>>,
     ) -> Result<()> {
-        if !true_data.has_target() {
+        if !true_data.contains(&self.get_config().runtime.prediction_target) {
             return Err(anyhow!("In submitted data does not contain target!"));
         }
 
         if self.get_config().runtime.with_saves {
-            SQLStandart::Dummy
-                .insert_row(
-                    self.get_pool(),
-                    true_data.clone()
-                        + predicted_data
-                            .clone()
-                            .to_standart(&SQLStandart::ThirdLayer)
-                            .get_only_features(),
-                )
-                .await?;
+            SQLStandart::insert_row(
+                self.get_pool(),
+                true_data.clone() + predicted_data.prediction_features(),
+            )
+            .await?;
         }
 
         if self.get_config().runtime.with_training
@@ -135,7 +137,7 @@ pub trait CycleWithModel: Cycle + CycleGettersForCycleWithModel {
             if let Ok(shifted_acc) = rx_result
                 && shifted_acc.unwrap_or(0.0) == 0.0
             {
-                let targets = DataMap::new(true_data.symbol.clone(), true_data.get_only_targets());
+                let targets = true_data.only_targets(&self.get_config().model.params.targets());
                 let (tx, rx) = oneshot::channel();
                 let _ = mtx
                     .send(ModelCommand::HandleMistakes {
@@ -153,8 +155,9 @@ pub trait CycleWithModel: Cycle + CycleGettersForCycleWithModel {
     fn log_prediction(&self, prediction: f64) {
         if self.get_config().prints.cycle.prediction {
             info!(
-                "{} Model future_return prediction: {}",
+                "{} Model {} prediction: {}",
                 self.get_print_symbol(),
+                self.get_config().runtime.prediction_target,
                 prediction
             );
         }

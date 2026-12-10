@@ -4,3 +4,4 @@ with_saves: false
 with_model: true
 cycle_type: training
 mode: print
+prediction_target: future_return

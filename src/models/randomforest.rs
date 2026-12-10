@@ -16,7 +16,7 @@ use crate::data::requests::database::standart::SQLStandart;
 use crate::engine::actors::prediction::PredictionsCommand;
 use crate::engine::utils::config::config_types::Config;
 use crate::engine::utils::config::load_config::config;
-use crate::models::TargetType;
+
 use crate::models::TaskType;
 use crate::models::model::{Model, ModelDependencies};
 
@@ -25,7 +25,7 @@ pub struct RandomForest {
     classification_model: Option<RandomForestClassifier<f64, i32, DenseMatrix<f64>, Vec<i32>>>,
     task_type: TaskType,
     name: String,
-    target_type: TargetType,
+    target_name: String,
     symbol_columns: Option<Vec<String>>,
     config: &'static Config,
     prediction_tx: Option<mpsc::Sender<PredictionsCommand>>,
@@ -42,7 +42,7 @@ impl RandomForest {
     pub fn new(
         prediction_tx: Option<mpsc::Sender<PredictionsCommand>>,
         task_type: TaskType,
-        target_type: TargetType,
+        target_name: String,
         standart: SQLStandart,
         pool: PgPool,
         n_trees: usize,
@@ -56,7 +56,7 @@ impl RandomForest {
             classification_model: None,
             task_type,
             name: "RandomForest".to_string(),
-            target_type,
+            target_name,
             symbol_columns: None,
             config: config(),
             prediction_tx,
@@ -100,7 +100,7 @@ impl ModelDependencies for RandomForest {
     }
 
     fn get_target_name(&self) -> &str {
-        self.target_type.get_name()
+        &self.target_name
     }
 
     fn get_standart(&self) -> &SQLStandart {

@@ -108,6 +108,7 @@ runtime:
   with_saves: true
   with_model: false
   cycle_type: loader
+  prediction_target: future_return
 ```
 
 **`type`** — тип исполнения:
@@ -128,6 +129,10 @@ runtime:
 | `loaderwm`  | Загрузка данных с моделью (loader with model)               |
 | `training`  | Режим обучения                                              |
 | `sandbox`   | Песочница для экспериментов                                 |
+
+**`prediction_target`** — поле, которое циклы предсказания читают из выхода
+модели (например, `future_return`). Можно указать любой target из конфигурации
+модели. Если поле не задано, используется `future_return`.
 
 ---
 

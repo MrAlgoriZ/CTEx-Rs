@@ -3,8 +3,7 @@ Model settings are configured under the `model` section in `config/model.yaml`.
 ## `model_struct` — model structure
 
 ```yaml
-model:
-  model_struct: single
+model_struct: single
 ```
 
 Model structure types:
@@ -18,10 +17,9 @@ Model structure types:
 ### For `model_struct: single` with XGBoost
 
 ```yaml
-model:
-  model_struct: single
+params:
+  type: single
   params:
-    type: single
     kind: XGBoost
     task_type: regression
     target_type: position_size
@@ -33,116 +31,80 @@ model:
 - `regression` — predict a numeric value
 - `classification` — predict a class
 
-**`target_type`** — the predicted target:
-- `position_size` — the position size to allocate
+**`target_type`** — the field the model predicts. Any column name is valid;
+it is not restricted to a predefined list.
 
 ### For `model_struct: ensemble`
 
+Ensembles are fully dynamic. The number of layers, the number of models in
+each layer and their targets are all read from configuration, so new layers,
+models and target fields can be added without changing any Rust code.
+
 ```yaml
-model:
-  model_struct: ensemble
-  params:
-    type: ensemble
-    future_volatility_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: future_volatility
-      n_estimators: 100
-      max_depth: 1
-    future_volume_return_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: future_volume_return
-      n_estimators: 100
-      max_depth: 1
-    future_trend_strength_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: future_trend_strength
-      n_estimators: 100
-      max_depth: 1
-    future_range_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: future_range
-      n_estimators: 100
-      max_depth: 1
-    future_return_mean_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: future_return_mean
-      n_estimators: 100
-      max_depth: 1
-    future_return_std_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: future_return_std
-      n_estimators: 100
-      max_depth: 1
-    future_return_skew_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: future_return_skewness
-      n_estimators: 100
-      max_depth: 1
-    future_return_kurt_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: future_return_kurtosis
-      n_estimators: 100
-      max_depth: 1
-    risk_score_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: risk_score
-      n_estimators: 100
-      max_depth: 1
-    drawdown_probability_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: drawdown_probability
-      n_estimators: 100
-      max_depth: 1
-    tail_event_probability_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: tail_event_probability
-      n_estimators: 100
-      max_depth: 1
-    volatility_spike_probability_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: volatility_spike_probability
-      n_estimators: 100
-      max_depth: 1
-    liquidity_drop_probability_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: liquidity_drop_probability
-      n_estimators: 100
-      max_depth: 1
-    future_return_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: future_return
-      n_estimators: 100
-      max_depth: 1
-    action_type_model_params:
-      kind: RandomForest
-      task_type: classification
-      target_type: action_type
-      n_trees: 100
-      max_depth: 1
-      min_samples_leaf: 1
-      min_samples_split: 1
-      m: 1
-    position_size_model_params:
-      kind: XGBoost
-      task_type: regression
-      target_type: position_size
-      n_estimators: 100
-      max_depth: 1
+params:
+  type: ensemble
+  layers:
+    - name: first_layer
+      features:
+        base: true          # every base dataset feature
+        previous: false     # outputs of the previous layer
+        all_previous: false # outputs of all earlier layers
+        explicit: []        # extra fields selected by name
+      models:
+        - kind: XGBoost
+          task_type: regression
+          target_type: future_volatility
+          n_estimators: 100
+          max_depth: 1
+
+    - name: second_layer
+      features:
+        base: true
+        previous: true
+      models:
+        - kind: XGBoost
+          task_type: regression
+          target_type: risk_score
+          n_estimators: 100
+          max_depth: 1
+
+    - name: third_layer
+      features:
+        base: true
+        all_previous: true
+      models:
+        - kind: XGBoost
+          task_type: regression
+          target_type: future_return
+          n_estimators: 100
+          max_depth: 1
+        - kind: RandomForest
+          task_type: classification
+          target_type: action_type
+          n_trees: 100
+          max_depth: 1
+          min_samples_leaf: 1
+          min_samples_split: 1
+          m: 1
 ```
+
+**Layer feature selectors** (all optional, `base` and `previous` are `true` by
+default):
+- `base` — include every base dataset column (targets and derived prediction
+  columns are excluded automatically);
+- `previous` — include the prediction/confidence fields of the immediately
+  preceding layer;
+- `all_previous` — include the prediction/confidence fields of every earlier
+  layer;
+- `explicit` — include additional fields by name.
+
+**Prediction naming convention** — for any target `field`, the ensemble
+produces `field_pred` and `field_confidence`. Final-layer predictions are
+returned under their raw target name.
+
+**Per-layer and per-model error tracking** — every model keeps its own error
+counter keyed by target, and every layer keeps an independent aggregate error
+counter (`<layer>_layer_accuracy`).
 
 ---
 
