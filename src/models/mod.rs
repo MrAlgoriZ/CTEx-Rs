@@ -211,6 +211,21 @@ impl ModelParams {
         }
     }
 
+    /// The primary prediction target implied by the configuration: the first
+    /// target of the final ensemble layer, or the single model's target.
+    ///
+    /// Used as the default whenever `runtime.prediction_target` is omitted,
+    /// so `model.yaml` stays the single source of truth for targets.
+    pub fn default_prediction_target(&self) -> Option<String> {
+        match self {
+            ModelParams::Ensemble { layers } => layers
+                .last()
+                .and_then(|layer| layer.models.first())
+                .map(|model| model.target_name().to_string()),
+            ModelParams::Single { params } => Some(params.target_name().to_string()),
+        }
+    }
+
     /// Targets whose predictions are persisted as derived `<target>_pred` /
     /// `<target>_confidence` fields.
     ///
@@ -230,14 +245,5 @@ impl ModelParams {
             }
             ModelParams::Single { .. } => Vec::new(),
         }
-    }
-
-    #[allow(dead_code)]
-    pub fn prediction_target(&self, configured: &str) -> String {
-        if !configured.is_empty() {
-            return configured.to_string();
-        }
-
-        self.targets().last().cloned().unwrap_or_default()
     }
 }

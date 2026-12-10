@@ -200,9 +200,16 @@ impl LoaderWMCycle {
             let (features, targets) = split_declared(collected, &self.targets);
 
             if let CyclePhase::Active = phase {
+                let Some(prediction_target) = self.config.resolved_prediction_target() else {
+                    return Err(CycleError::AnyhowError(anyhow!(
+                        "Prediction target is not configured and the model declares no targets"
+                    )));
+                };
                 let target = targets
-                    .get(&self.config.runtime.prediction_target)
-                    .ok_or_else(|| anyhow!("Prediction target is missing in collected data"))?;
+                    .get(&prediction_target)
+                    .ok_or_else(|| {
+                        anyhow!("Prediction target '{prediction_target}' is missing in collected data")
+                    })?;
                 let percent = ((target.clone() - prediction.unwrap()) / target.clone()).abs();
 
                 if self.config.prints.cycle.target {
@@ -356,9 +363,16 @@ impl LoaderWMCycle {
                     ))
                 };
 
+                let Some(prediction_target) = self.config.resolved_prediction_target() else {
+                    return Err(CycleError::AnyhowError(anyhow!(
+                        "Prediction target is not configured and the model declares no targets"
+                    )));
+                };
                 let target = targets
-                    .get(&self.config.runtime.prediction_target)
-                    .ok_or_else(|| anyhow!("Prediction target is missing in collected data"))?;
+                    .get(&prediction_target)
+                    .ok_or_else(|| {
+                        anyhow!("Prediction target '{prediction_target}' is missing in collected data")
+                    })?;
                 if let Some(pred) = prediction {
                     let percent = ((target.clone() - pred) / target.clone()).abs();
                     debug!("{}", percent);

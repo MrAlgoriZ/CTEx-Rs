@@ -386,7 +386,10 @@ impl Ensemble {
     }
 
     fn prediction_target(&self) -> &str {
-        &self.config.runtime.prediction_target
+        // Optional setting: an unconfigured target simply resolves to an
+        // empty name here; ensemble training itself is driven by the layer
+        // standards, never by this accessor.
+        self.config.runtime.prediction_target.as_deref().unwrap_or("")
     }
 }
 

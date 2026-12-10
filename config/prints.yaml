@@ -5,7 +5,7 @@ cycle:
   volatility: true
   cycle_start: true
   price: false
-  target: true
+  target: false
   prediction: true
   accuracy: true
 manager:

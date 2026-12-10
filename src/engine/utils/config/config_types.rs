@@ -164,14 +164,40 @@ pub struct RuntimeConfig {
     pub with_model: bool,
     pub cycle_type: CycleType,
     pub mode: PrintMode,
-    /// Field that prediction loops read from the model output. This replaces
-    /// the previously hard-coded `future_return` parameter.
-    #[serde(default = "default_prediction_target")]
-    pub prediction_target: String,
+    /// Field that prediction loops read from the model output. Optional: when
+    /// omitted, the last target configured in `model.yaml` is used instead
+    /// (see [`Config::resolved_prediction_target`]).
+    #[serde(default)]
+    pub prediction_target: Option<String>,
 }
 
-pub fn default_prediction_target() -> String {
-    "future_return".to_string()
+impl Config {
+    /// The explicitly configured `runtime.prediction_target`, if any.
+    ///
+    /// Blank values count as unset. Unlike [`Config::resolved_prediction_target`],
+    /// this never falls back to model-derived targets — use it wherever an
+    /// absent setting must mean "no requirement at all" (data loading).
+    pub fn explicit_prediction_target(&self) -> Option<&str> {
+        self.runtime
+            .prediction_target
+            .as_deref()
+            .map(str::trim)
+            .filter(|target| !target.is_empty())
+    }
+
+    /// Resolves the prediction target used across cycles and training checks.
+    ///
+    /// Order of precedence:
+    /// 1. the explicit `runtime.prediction_target` setting;
+    /// 2. the primary target implied by `model.yaml` (the final ensemble
+    ///    layer's first target, or the single model's target);
+    /// 3. `None` — data loading runs without any target requirement.
+    pub fn resolved_prediction_target(&self) -> Option<String> {
+        self.explicit_prediction_target()
+            .map(str::to_string)
+            .or_else(|| self.model.params.default_prediction_target())
+            .filter(|target| !target.is_empty())
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -259,7 +285,7 @@ impl Default for Config {
                 with_saves: true,
                 cycle_type: CycleType::Loader,
                 mode: PrintMode::Print,
-                prediction_target: default_prediction_target(),
+                prediction_target: None,
             },
             exchange: ExchangeConfig {
                 symbols: vec!["BTCUSDT".to_string()],
@@ -348,7 +374,7 @@ impl Default for RuntimeConfig {
             with_saves: true,
             cycle_type: CycleType::Loader,
             mode: PrintMode::Print,
-            prediction_target: default_prediction_target(),
+            prediction_target: None,
         }
     }
 }
@@ -404,21 +430,25 @@ mod tests {
         let yaml = include_str!("../../../../config/runtime.yaml");
         let config: RuntimeConfig =
             serde_yaml::from_str(yaml).expect("config/runtime.yaml should deserialize");
-        assert!(!config.prediction_target.is_empty());
+        // The setting is optional: both an explicit value and its absence are
+        // valid configurations.
+        if let Some(target) = &config.prediction_target {
+            assert!(!target.is_empty());
+        }
     }
 
     #[test]
-    fn runtime_prediction_target_defaults_when_missing() {
+    fn runtime_prediction_target_is_optional() {
         let yaml = "\
 type: backtest\n\
 with_training: true\n\
 with_saves: false\n\
 with_model: true\n\
-cycle_type: training\n\
+cycle_type: loader\n\
 mode: print\n";
 
         let config: RuntimeConfig = serde_yaml::from_str(yaml).unwrap();
-        assert_eq!(config.prediction_target, default_prediction_target());
+        assert_eq!(config.prediction_target, None);
     }
 
     #[test]
@@ -433,7 +463,74 @@ mode: print\n\
 prediction_target: any_configured_target\n";
 
         let config: RuntimeConfig = serde_yaml::from_str(yaml).unwrap();
-        assert_eq!(config.prediction_target, "any_configured_target");
+        assert_eq!(config.prediction_target, Some("any_configured_target".to_string()));
+    }
+
+    #[test]
+    fn resolved_prediction_target_prefers_explicit_then_model_targets() {
+        let mut config = Config::default();
+
+        // No explicit setting and a configured model: the final layer's
+        // primary (first) target wins — model.yaml stays the source of truth.
+        config.model.params = ModelParams::Ensemble {
+            layers: vec![crate::models::LayerParams {
+                name: "layer".to_string(),
+                features: Default::default(),
+                models: vec![
+                    crate::models::SingleModelParams::Linear {
+                        task_type: TaskType::Regression,
+                        target_type: "alpha".to_string(),
+                        solver: "SVD".to_string(),
+                    },
+                    crate::models::SingleModelParams::Linear {
+                        task_type: TaskType::Regression,
+                        target_type: "omega".to_string(),
+                        solver: "SVD".to_string(),
+                    },
+                ],
+            }],
+        };
+        assert_eq!(config.resolved_prediction_target(), Some("alpha".to_string()));
+
+        // An explicit setting always overrides the model-derived fallback.
+        config.runtime.prediction_target = Some("explicit".to_string());
+        assert_eq!(config.resolved_prediction_target(), Some("explicit".to_string()));
+        assert_eq!(config.explicit_prediction_target(), Some("explicit"));
+
+        // Blank values count as unset.
+        config.runtime.prediction_target = Some("   ".to_string());
+        assert_eq!(config.resolved_prediction_target(), Some("alpha".to_string()));
+
+        // Without any usable configuration there is simply no target.
+        config.runtime.prediction_target = None;
+        config.model.params = ModelParams::Single {
+            params: crate::models::SingleModelParams::Linear {
+                task_type: TaskType::Regression,
+                target_type: String::new(),
+                solver: "SVD".to_string(),
+            },
+        };
+        assert_eq!(config.resolved_prediction_target(), None);
+
+        // Data loading semantics: an absent explicit setting means "no
+        // requirement at all", never a model-derived one.
+        config.runtime.prediction_target = None;
+        assert_eq!(config.explicit_prediction_target(), None);
+        config.runtime.prediction_target = Some("  ".to_string());
+        assert_eq!(config.explicit_prediction_target(), None);
+    }
+
+    #[test]
+    fn shipped_model_config_implies_future_return_as_default_target() {
+        let yaml = include_str!("../../../../config/model.yaml");
+        let config: ModelConfig = serde_yaml::from_str(yaml).expect("model.yaml deserializes");
+
+        // The bundled ensemble's final layer leads with future_return, so
+        // omitting runtime.prediction_target preserves the historical default.
+        assert_eq!(
+            config.params.default_prediction_target(),
+            Some("future_return".to_string())
+        );
     }
 
     #[test]

@@ -35,5 +35,5 @@ plugins:
   # Window size (48 candles) and target-shaping thresholds live in its own
   # config file: plugins/Additional_Plugin.yaml (ohlcv_len: 48 = old OHLCV_LEN).
   Additional_Plugin:
-    enabled: true
+    enabled: false
     fields: []            # all 64 features and all 16 targets

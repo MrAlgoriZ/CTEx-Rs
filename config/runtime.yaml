@@ -4,4 +4,5 @@ with_saves: true
 with_model: true
 cycle_type: loader
 mode: print
-prediction_target: future_return
+# prediction_target is optional: when omitted, the primary target configured
+# in model.yaml is used (for the bundled ensemble: future_return).

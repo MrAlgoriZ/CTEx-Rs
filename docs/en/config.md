@@ -130,9 +130,12 @@ runtime:
 | `training` | Train the model                                   |
 | `sandbox`  | Sandbox experiment mode                           |
 
-**`prediction_target`** — the field prediction loops read from the model output
+**`prediction_target`** — *optional*. The field prediction loops read from the model output
 (for example `future_return`). Any target configured for the model can be used.
-If omitted it defaults to `future_return`.
+When omitted, the primary target implied by `config/model.yaml` is used (the first target of
+the final ensemble layer, or the single model's target). Data loading runs fine without it;
+if neither the setting nor any model target exists, cycles that track prediction accuracy
+report a clear configuration error instead of guessing.
 
 ---
 

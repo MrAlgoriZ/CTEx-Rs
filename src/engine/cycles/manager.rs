@@ -444,7 +444,11 @@ impl CycleManager {
         let min_rows = self.config.plugins.min_train_rows;
         let required: Vec<String> = {
             let mut required = self.config.model.params.targets();
-            required.push(self.config.runtime.prediction_target.clone());
+            // The tracked prediction target joins the requirement list only
+            // when one is actually configured or derivable.
+            if let Some(target) = self.config.resolved_prediction_target() {
+                required.push(target);
+            }
             required.sort();
             required.dedup();
             required

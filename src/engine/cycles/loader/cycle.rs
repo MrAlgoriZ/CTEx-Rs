@@ -179,7 +179,9 @@ impl LoaderCycle {
             let (features, targets) = split_declared(collected, &self.targets);
 
             if self.config.prints.cycle.target {
-                if let Some(target) = targets.get(&self.config.runtime.prediction_target) {
+                if let Some(name) = self.config.resolved_prediction_target()
+                    && let Some(target) = targets.get(&name)
+                {
                     debug!(
                         "{} Target: {:.5}",
                         self.print_symbol,
@@ -295,10 +297,15 @@ impl LoaderCycle {
             return Ok(());
         }
 
-        if !data.contains(&self.config.runtime.prediction_target) {
+        // Only an EXPLICIT prediction_target gates which rows are worth
+        // saving. When the setting is omitted, loading proceeds
+        // unconditionally — no model-derived target may sneak a requirement
+        // into a pure data-loading run.
+        if let Some(target) = self.config.explicit_prediction_target()
+            && !data.contains(target)
+        {
             return Err(anyhow!(
-                "DataMap must contain the prediction target '{}'!",
-                self.config.runtime.prediction_target
+                "DataMap must contain the prediction target '{target}'!"
             ));
         }
 

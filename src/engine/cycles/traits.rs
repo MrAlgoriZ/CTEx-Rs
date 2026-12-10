@@ -61,7 +61,13 @@ pub trait CycleWithModel: Cycle + CycleGettersForCycleWithModel {
         data: DataMap,
         model_tx: &mpsc::Sender<ModelCommand>,
     ) -> Result<f64> {
-        let prediction_target = self.get_config().runtime.prediction_target.clone();
+        // Accuracy-tracking cycles always need one concrete target to read
+        // from the model output.
+        let Some(prediction_target) = self.get_config().resolved_prediction_target() else {
+            return Err(anyhow!(
+                "Prediction target is not configured and the model declares no targets"
+            ));
+        };
 
         if !data.contains(&prediction_target) {
             let (tx, rx) = oneshot::channel();
@@ -81,8 +87,7 @@ pub trait CycleWithModel: Cycle + CycleGettersForCycleWithModel {
             pred.get(&prediction_target)
                 .ok_or_else(|| {
                     anyhow!(
-                        "Model must predict configured prediction target '{}'",
-                        prediction_target
+                        "Model must predict configured prediction target '{prediction_target}'"
                     )
                 })
                 .copied()
@@ -107,7 +112,11 @@ pub trait CycleWithModel: Cycle + CycleGettersForCycleWithModel {
         counter_tx: &mpsc::Sender<CounterCommand>,
         model_tx: Option<&mpsc::Sender<ModelCommand>>,
     ) -> Result<()> {
-        if !true_data.contains(&self.get_config().runtime.prediction_target) {
+        // The containment guard applies only when a target is actually
+        // configured; otherwise any complete row may be submitted.
+        if let Some(target) = self.get_config().resolved_prediction_target()
+            && !true_data.contains(&target)
+        {
             return Err(anyhow!("In submitted data does not contain target!"));
         }
 
@@ -153,12 +162,16 @@ pub trait CycleWithModel: Cycle + CycleGettersForCycleWithModel {
 
     fn log_prediction(&self, prediction: f64) {
         if self.get_config().prints.cycle.prediction {
-            info!(
-                "{} Model {} prediction: {}",
-                self.get_print_symbol(),
-                self.get_config().runtime.prediction_target,
-                prediction
-            );
+            match self.get_config().resolved_prediction_target() {
+                Some(target) => info!(
+                    "{} Model {target} prediction: {prediction}",
+                    self.get_print_symbol()
+                ),
+                None => info!(
+                    "{} Model prediction: {prediction}",
+                    self.get_print_symbol()
+                ),
+            }
         }
     }
 
